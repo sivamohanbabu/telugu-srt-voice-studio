@@ -35,7 +35,7 @@
           Cache: <strong id="cacheCount">0</strong> (<span id="cacheSize">0 MB</span>)
         </span>
         <button class="btn-ghost btn-sm" id="clearCacheBtn" type="button" title="Clear local TTS cache">
-          క్యాష్ క్లియర్
+          Clear Cache
         </button>
       </div>
     </header>
@@ -74,7 +74,7 @@
                   tabindex="0"
                   data-sample="te-IN-ShrutiNeural"
                   title="Hear instant voice sample"
-                >▶ వినండి</span>
+                >▶ Sample</span>
               </div>
             </button>
 
@@ -100,7 +100,7 @@
                   tabindex="0"
                   data-sample="te-IN-MohanNeural"
                   title="Hear instant voice sample"
-                >▶ వినండి</span>
+                >▶ Sample</span>
               </div>
             </button>
           </div>
@@ -128,7 +128,7 @@
               data-mode="continuous"
               id="modeContinuousBtn"
             >
-              నిరంతర ప్రవాహం
+              Continuous Flow
             </button>
             <button
               type="button"
@@ -136,7 +136,7 @@
               data-mode="timeline"
               id="modeTimelineBtn"
             >
-              SRT సమయ-సింక్
+              SRT Time-Synced
             </button>
           </div>
           <p class="helper-text" id="modeDescription">
@@ -188,7 +188,7 @@
         <section class="panel">
           <div class="panel-head">
             <h2>Prosody &amp; Latency</h2>
-            <button class="btn-link" type="button" id="resetProsodyBtn">రీసెట్</button>
+            <button class="btn-link" type="button" id="resetProsodyBtn">Reset</button>
           </div>
 
           <div class="slider-group">
@@ -234,10 +234,10 @@
         <div class="cta-stack">
           <button class="btn-primary" id="generateBtn" type="button" disabled>
             <span class="btn-spinner hidden" id="generateSpinner"></span>
-            <span id="generateBtnText">తెలుగు ఆడియో తయారు చేయండి</span>
+            <span id="generateBtnText">Generate Telugu Audio</span>
           </button>
           <button class="btn-secondary" id="exportSrtBtn" type="button" disabled>
-            SRT డౌన్‌లోడ్ చేయండి
+            Export Cleaned SRT
           </button>
         </div>
       </aside>
@@ -259,10 +259,10 @@
             </div>
           </div>
           <div class="dropzone-actions">
-            <button class="btn-secondary btn-sm" id="browseBtn" type="button">SRT ఎంచుకోండి</button>
-            <button class="btn-secondary btn-sm" id="pasteOpenBtn" type="button">స్క్రిప్ట్ పేస్ట్ చేయండి</button>
+            <button class="btn-secondary btn-sm" id="browseBtn" type="button">Browse SRT</button>
+            <button class="btn-secondary btn-sm" id="pasteOpenBtn" type="button">Paste Script</button>
             <button class="btn-accent-soft btn-sm" id="loadDemoBtn" type="button">
-              డెమో SRT లోడ్ చేయండి
+              Load Demo SRT
             </button>
             <button class="btn-ghost btn-sm hidden" id="removeSrtBtn" type="button" title="Remove loaded SRT file">✕</button>
           </div>
@@ -283,9 +283,9 @@
             </div>
           </div>
           <div class="video-sync-controls">
-            <button class="btn-secondary btn-sm" id="browseVideoBtn" type="button">వీడియో అప్‌లోడ్ చేయండి</button>
+            <button class="btn-secondary btn-sm" id="browseVideoBtn" type="button">Upload Video</button>
             <button class="btn-accent-soft btn-sm" id="scaleSrtBtn" type="button" title="Proportionally scale loaded SRT cues to match uploaded video duration">
-              SRT పొడవు సరిపోల్చండి
+              Match SRT Length
             </button>
             <button class="btn-ghost btn-sm hidden" id="removeVideoBtn" type="button" title="Remove uploaded video">✕</button>
           </div>
@@ -331,10 +331,10 @@
             <div class="ab-switcher hidden" id="abSwitcher">
               <span class="ab-label">A/B Voice</span>
               <button class="ab-btn active" type="button" data-ab-voice="te-IN-ShrutiNeural">
-                స్త్రీ · శ్రుతి
+                Female · Shruti
               </button>
               <button class="ab-btn" type="button" data-ab-voice="te-IN-MohanNeural">
-                పురుషుడు · మోహన్
+                Male · Mohan
               </button>
             </div>
           </div>
@@ -397,7 +397,7 @@
                 id="playEarlyBtn"
                 type="button"
               >
-                ▶ మొదటి భాగం వినండి
+                ▶ Preview Chunk 1 Live
               </button>
               <select id="playbackSpeedSelect" class="speed-select" title="Playback speed">
                 <option value="0.75">0.75×</option>
@@ -407,16 +407,16 @@
                 <option value="2">2.0×</option>
               </select>
               <a class="btn-secondary btn-sm disabled-link" id="downloadMp3Btn" href="#" download>
-                MP3 డౌన్‌లోడ్
+                Download MP3
               </a>
               <a class="btn-secondary btn-sm hidden" id="downloadSyncedSrtBtn" href="#" download>
-                సింక్ చేసిన SRT
+                Synced SRT
               </a>
               <a class="btn-accent-soft btn-sm hidden" id="downloadMp4Btn" href="#" download>
-                MP4 వీడియో
+                Muxed MP4
               </a>
               <a class="btn-secondary btn-sm hidden" id="downloadZipBtn" href="#" download>
-                ZIP డౌన్‌లోడ్
+                Bundle ZIP
               </a>
             </div>
           </div>
@@ -439,7 +439,7 @@
                 class="search-input"
                 placeholder="Search Telugu or English cue..."
               />
-              <button class="btn-ghost btn-sm" id="addCueBtn" type="button">+ కొత్త లైన్</button>
+              <button class="btn-ghost btn-sm" id="addCueBtn" type="button">+ Add Cue</button>
             </div>
           </div>
 
@@ -473,8 +473,8 @@
           placeholder="Paste raw .srt subtitle content OR plain Telugu lines (one sentence per line)..."
         ></textarea>
         <div class="modal-foot">
-          <button class="btn-ghost btn-sm" id="pasteCancelBtn" type="button">రద్దు చేయండి</button>
-          <button class="btn-primary btn-sm-inline" id="pasteApplyBtn" type="button">లోడ్ చేయండి</button>
+          <button class="btn-ghost btn-sm" id="pasteCancelBtn" type="button">Cancel</button>
+          <button class="btn-primary btn-sm-inline" id="pasteApplyBtn" type="button">Parse &amp; Load</button>
         </div>
       </div>
     </div>

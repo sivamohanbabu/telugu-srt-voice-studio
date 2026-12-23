@@ -2,6 +2,10 @@
 
 A fast, interactive MVP web studio that converts **Telugu `.srt` subtitle files** into natural neural speech with **Female (`te-IN-ShrutiNeural`)** and **Male (`te-IN-MohanNeural`)** voices — engineered for **low latency**, **concurrent throughput**, and **instant voice switching**.
 
+## UI Preview
+
+![SwaraSRT Studio UI](docs/images/ui-screenshot.png)
+
 ## Why It's Much Faster & More Efficient
 
 Compared to a sequential Colab notebook loop (`await asyncio.sleep(1)` per chunk):
