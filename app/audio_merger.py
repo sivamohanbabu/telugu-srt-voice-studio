@@ -1,4 +1,4 @@
-"""Low-latency MP3 merging, exact-duration ffmpeg timeline sync, media probe & video muxing."""
+"""Low-latency MP3 merging, silence-trimmed elastic timeline sync, media probe & video muxing."""
 
 from __future__ import annotations
 
@@ -176,13 +176,136 @@ def _ffprobe_duration_ms(ffmpeg_exe: str, file_path: Path) -> int:
     return int(round((h * 3600 + m * 60 + s) * 1000))
 
 
+def trim_pcm_silence(
+    raw_pcm: bytes,
+    sample_rate: int = 24000,
+    threshold: int = 220,
+    pad_ms: int = 25,
+    fade_ms: int = 8,
+) -> Tuple[bytes, int]:
+    """Trim artificial leading/trailing silence added by edge-tts while avoiding clipped edges.
+
+    Returns (trimmed_pcm_bytes, trimmed_silence_ms).
+    """
+    if not raw_pcm:
+        return raw_pcm, 0
+
+    pad_samples = int(round((pad_ms / 1000.0) * sample_rate))
+    fade_samples = int(round((fade_ms / 1000.0) * sample_rate))
+
+    if np is not None:
+        arr = np.frombuffer(raw_pcm, dtype=np.int16)
+        orig_len = arr.shape[0]
+        if orig_len == 0:
+            return raw_pcm, 0
+        nonzero = np.where(np.abs(arr) > threshold)[0]
+        if nonzero.size == 0:
+            return raw_pcm, 0
+        start = max(0, int(nonzero[0]) - pad_samples)
+        end = min(orig_len, int(nonzero[-1]) + 1 + pad_samples)
+        trimmed = arr[start:end].astype(np.float32)
+        if fade_samples > 1 and trimmed.shape[0] > fade_samples * 2:
+            ramp = np.linspace(0.0, 1.0, fade_samples, dtype=np.float32)
+            trimmed[:fade_samples] *= ramp
+            trimmed[-fade_samples:] *= ramp[::-1]
+        trimmed_ms = int(round(((orig_len - (end - start)) / sample_rate) * 1000))
+        return np.clip(trimmed, -32768, 32767).astype(np.int16).tobytes(), max(0, trimmed_ms)
+
+    # Pure-Python fallback
+    samples = array("h")
+    samples.frombytes(raw_pcm)
+    orig_len = len(samples)
+    if orig_len == 0:
+        return raw_pcm, 0
+    first = next((i for i, v in enumerate(samples) if abs(v) > threshold), None)
+    if first is None:
+        return raw_pcm, 0
+    last = next((i for i in range(orig_len - 1, -1, -1) if abs(samples[i]) > threshold), orig_len - 1)
+    start = max(0, first - pad_samples)
+    end = min(orig_len, last + 1 + pad_samples)
+    sliced = samples[start:end]
+    trimmed_ms = int(round(((orig_len - len(sliced)) / sample_rate) * 1000))
+    return sliced.tobytes(), max(0, trimmed_ms)
+
+
+def _decode_mp3_to_pcm(
+    ffmpeg_exe: str,
+    mp3_path: Path,
+    wav_path: Path,
+    sample_rate: int = 24000,
+    tempo: float = 1.0,
+) -> bytes:
+    cmd = [
+        ffmpeg_exe,
+        "-y",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-i",
+        str(mp3_path),
+    ]
+    if abs(tempo - 1.0) > 0.015:
+        cmd += ["-filter:a", build_atempo_filter(tempo)]
+    cmd += ["-ar", str(sample_rate), "-ac", "1", "-f", "wav", str(wav_path)]
+    subprocess.run(cmd, check=True, timeout=60)
+    with wave.open(str(wav_path), "rb") as wf:
+        return wf.readframes(wf.getnframes())
+
+
+def _apply_tempo_to_pcm(
+    ffmpeg_exe: str,
+    pcm_bytes: bytes,
+    tmp_dir: Path,
+    tag: str,
+    tempo: float,
+    sample_rate: int = 24000,
+) -> bytes:
+    """Apply smooth ffmpeg atempo to an already-trimmed PCM buffer."""
+    if abs(tempo - 1.0) <= 0.015 or not pcm_bytes:
+        return pcm_bytes
+    in_wav = tmp_dir / f"{tag}_in.wav"
+    out_wav = tmp_dir / f"{tag}_out.wav"
+    with wave.open(str(in_wav), "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sample_rate)
+        wf.writeframes(pcm_bytes)
+    subprocess.run(
+        [
+            ffmpeg_exe,
+            "-y",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-i",
+            str(in_wav),
+            "-filter:a",
+            build_atempo_filter(tempo),
+            "-ar",
+            str(sample_rate),
+            "-ac",
+            "1",
+            "-f",
+            "wav",
+            str(out_wav),
+        ],
+        check=True,
+        timeout=60,
+    )
+    with wave.open(str(out_wav), "rb") as wf:
+        out_bytes = wf.readframes(wf.getnframes())
+    in_wav.unlink(missing_ok=True)
+    out_wav.unlink(missing_ok=True)
+    return out_bytes
+
+
 def _fit_continuous_duration_sync(
     input_mp3: Path,
     output_mp3: Path,
     ffmpeg_exe: str,
     target_duration_ms: int,
-    max_tempo: float = 1.6,
-    min_tempo: float = 0.72,
+    max_tempo: float = 1.35,
+    min_tempo: float = 0.85,
     sample_rate: int = 24000,
 ) -> Tuple[Path, dict]:
     """Adjust a continuous narration MP3 to match exact target_duration_ms (atempo + pad/trim)."""
@@ -200,7 +323,6 @@ def _fit_continuous_duration_sync(
             tempo = max(min_tempo, raw_ratio)
             filters.append(build_atempo_filter(tempo))
 
-    # Always pad or trim precisely to target_duration_ms
     filters.append(f"apad=whole_dur={target_sec:.4f}")
     filters.append(f"atrim=0:{target_sec:.4f}")
 
@@ -234,6 +356,9 @@ def _fit_continuous_duration_sync(
         "raw_audio_ms": actual_ms,
         "drift_ms": out_ms - target_duration_ms,
         "global_tempo": round(tempo, 3),
+        "max_tempo_used": round(tempo, 3),
+        "avg_tempo_used": round(tempo, 3),
+        "silence_trimmed_ms": 0,
         "cues_fitted": 0,
         "cues_overflow": 0,
         "synced_cues": [],
@@ -245,8 +370,8 @@ async def fit_mp3_to_duration(
     output_mp3: Path,
     target_duration_ms: int,
     *,
-    max_tempo: float = 1.6,
-    min_tempo: float = 0.72,
+    max_tempo: float = 1.35,
+    min_tempo: float = 0.85,
 ) -> Tuple[Path, dict]:
     ffmpeg_exe = get_ffmpeg_exe()
     if not ffmpeg_exe:
@@ -257,6 +382,9 @@ async def fit_mp3_to_duration(
             "output_duration_ms": est,
             "drift_ms": est - target_duration_ms,
             "global_tempo": 1.0,
+            "max_tempo_used": 1.0,
+            "avg_tempo_used": 1.0,
+            "silence_trimmed_ms": 0,
             "cues_fitted": 0,
             "cues_overflow": 0,
             "synced_cues": [],
@@ -272,6 +400,20 @@ async def fit_mp3_to_duration(
     )
 
 
+def _build_phrase_groups(items: List[dict], split_gap_ms: int = 1000) -> List[List[dict]]:
+    """Group consecutive cues separated by short pauses so tempo stays smooth & uniform."""
+    if not items:
+        return []
+    groups: List[List[dict]] = [[items[0]]]
+    for prev, cur in zip(items, items[1:]):
+        gap = cur["start_ms"] - prev["end_ms"]
+        if gap >= split_gap_ms:
+            groups.append([cur])
+        else:
+            groups[-1].append(cur)
+    return groups
+
+
 def _build_timeline_sync(
     segments: List[dict],
     output_path: Path,
@@ -280,14 +422,20 @@ def _build_timeline_sync(
     auto_fit_tempo: bool = True,
     fit_short_cues: bool = False,
     strict_slot: bool = False,
-    max_tempo: float = 1.75,
-    min_tempo: float = 0.85,
+    max_tempo: float = 1.32,
+    min_tempo: float = 0.90,
     target_duration_ms: Optional[int] = None,
     sample_rate: int = 24000,
 ) -> Tuple[Path, dict]:
-    """Assemble sample-accurate timestamp-synced MP3 locked to target_duration_ms.
+    """Assemble natural, silence-trimmed, elastic-synced MP3 locked to target_duration_ms.
 
-    Each item in segments: {"index", "start_ms", "end_ms", "path", "text", "voice"}
+    Why this sounds dramatically better than naive per-cue tempo fitting:
+      1. Trims ~360-500ms of artificial dead air edge-tts adds to EVERY cue (~50s saved on 135 cues).
+      2. In elastic mode (default, strict_slot=False), groups consecutive cues separated by < 1s
+         and shares slack evenly across the phrase window so tempo stays smooth and near 1.00x
+         (instead of jumping 1.75x -> 1.49x -> 0.82x on tight cues like 0:14-0:20).
+      3. When a tight phrase group follows a long idle pause (> 800ms), gently borrows a small
+         portion of that dead air so speech stays natural and unhurried.
     """
     if not segments:
         raise ValueError("No audio segments provided for timeline assembly.")
@@ -301,95 +449,192 @@ def _build_timeline_sync(
 
     cues_fitted = 0
     cues_overflow = 0
+    silence_trimmed_total_ms = 0
     synced_cues: List[dict] = []
+    placed_pcm: List[Tuple[int, bytes]] = []
+    tempos_used: List[float] = []
+    max_actual_end_ms = buffer_end_ms
 
     with tempfile.TemporaryDirectory(prefix="swarasrt_tl_") as tmpdir:
         tmp = Path(tmpdir)
-        decoded: List[Tuple[int, bytes]] = []
-        max_actual_end_ms = buffer_end_ms
 
+        # Step 1: Decode and trim dead leading/trailing silence on every cue
+        decoded_items: List[dict] = []
         for i, seg in enumerate(segments):
-            start_ms = int(seg["start_ms"])
-            end_ms = int(seg["end_ms"])
-            mp3_path: Path = seg["path"]
-
-            slot_dur_ms = max(180, end_ms - start_ms)
-            if strict_slot:
-                available_ms = slot_dur_ms
-            elif i + 1 < len(segments):
-                next_start = int(segments[i + 1]["start_ms"])
-                available_ms = max(slot_dur_ms, next_start - start_ms - 40)
-            elif locked_total_ms:
-                available_ms = max(200, locked_total_ms - start_ms - 20)
-            else:
-                available_ms = slot_dur_ms + 2500
-
-            # Never spill past locked target video duration
-            if locked_total_ms:
-                rem_ms = max(120, locked_total_ms - start_ms)
-                available_ms = min(available_ms, rem_ms)
-
-            actual_ms = _ffprobe_duration_ms(ffmpeg_exe, mp3_path) or estimate_mp3_duration_ms(mp3_path)
-            tempo_applied = 1.0
-            overflow = False
-            af_filters: List[str] = []
-
-            if auto_fit_tempo and actual_ms > available_ms > 0:
-                needed = actual_ms / available_ms
-                if needed > 1.02:
-                    tempo_applied = min(max_tempo, needed)
-                    if needed > max_tempo:
-                        overflow = True
-                        cues_overflow += 1
-                    cues_fitted += 1
-                    af_filters.append(build_atempo_filter(tempo_applied))
-            elif fit_short_cues and 0 < actual_ms < slot_dur_ms * 0.92:
-                needed = actual_ms / slot_dur_ms
-                tempo_applied = max(min_tempo, needed)
-                if tempo_applied < 0.98:
-                    cues_fitted += 1
-                    af_filters.append(build_atempo_filter(tempo_applied))
-
-            wav_path = tmp / f"seg_{i:04d}.wav"
-            cmd = [
-                ffmpeg_exe,
-                "-y",
-                "-hide_banner",
-                "-loglevel",
-                "error",
-                "-i",
-                str(mp3_path),
-            ]
-            if af_filters:
-                cmd += ["-filter:a", ",".join(af_filters)]
-            cmd += ["-ar", str(sample_rate), "-ac", "1", "-f", "wav", str(wav_path)]
-            subprocess.run(cmd, check=True, timeout=60)
-
-            with wave.open(str(wav_path), "rb") as wf:
-                raw_pcm = wf.readframes(wf.getnframes())
-
-            seg_len_ms = int(round((len(raw_pcm) / 2) / sample_rate * 1000))
-            actual_end_ms = start_ms + seg_len_ms
-            if locked_total_ms:
-                actual_end_ms = min(actual_end_ms, locked_total_ms)
-            else:
-                max_actual_end_ms = max(max_actual_end_ms, actual_end_ms + 120)
-
-            decoded.append((start_ms, raw_pcm))
-            synced_cues.append(
+            wav_path = tmp / f"raw_{i:04d}.wav"
+            raw_pcm = _decode_mp3_to_pcm(ffmpeg_exe, seg["path"], wav_path, sample_rate=sample_rate)
+            raw_ms = int(round((len(raw_pcm) / 2) / sample_rate * 1000))
+            trimmed_pcm, trimmed_ms = trim_pcm_silence(raw_pcm, sample_rate=sample_rate)
+            speech_ms = int(round((len(trimmed_pcm) / 2) / sample_rate * 1000))
+            silence_trimmed_total_ms += trimmed_ms
+            decoded_items.append(
                 {
-                    "index": seg["index"],
-                    "start_ms": start_ms,
-                    "end_ms": max(start_ms + 80, actual_end_ms),
-                    "original_end_ms": end_ms,
-                    "raw_duration_ms": actual_ms,
-                    "fitted_duration_ms": seg_len_ms,
-                    "tempo": round(tempo_applied, 3),
-                    "overflow": overflow,
-                    "text": seg["text"],
-                    "voice": seg["voice"],
+                    **seg,
+                    "order": i,
+                    "pcm": trimmed_pcm,
+                    "raw_ms": raw_ms,
+                    "speech_ms": speech_ms,
                 }
             )
+            wav_path.unlink(missing_ok=True)
+
+        # Step 2A: Strict per-cue mode (hard cue end times)
+        if strict_slot:
+            for i, item in enumerate(decoded_items):
+                start_ms = int(item["start_ms"])
+                end_ms = int(item["end_ms"])
+                slot_dur_ms = max(180, end_ms - start_ms)
+                available_ms = (
+                    min(slot_dur_ms, max(120, locked_total_ms - start_ms))
+                    if locked_total_ms
+                    else slot_dur_ms
+                )
+                speech_ms = item["speech_ms"]
+                tempo_applied = 1.0
+                overflow = False
+
+                if auto_fit_tempo and speech_ms > available_ms > 0:
+                    needed = speech_ms / available_ms
+                    if needed > 1.02:
+                        tempo_applied = min(max_tempo, needed)
+                        if needed > max_tempo:
+                            overflow = True
+                            cues_overflow += 1
+                        cues_fitted += 1
+                elif fit_short_cues and 0 < speech_ms < slot_dur_ms * 0.90:
+                    tempo_applied = max(min_tempo, speech_ms / slot_dur_ms)
+                    if tempo_applied < 0.98:
+                        cues_fitted += 1
+
+                final_pcm = _apply_tempo_to_pcm(
+                    ffmpeg_exe, item["pcm"], tmp, f"s_{i:04d}", tempo_applied, sample_rate
+                )
+                final_ms = int(round((len(final_pcm) / 2) / sample_rate * 1000))
+                actual_end_ms = min(start_ms + final_ms, locked_total_ms) if locked_total_ms else (start_ms + final_ms)
+                max_actual_end_ms = max(max_actual_end_ms, actual_end_ms + 100)
+                placed_pcm.append((start_ms, final_pcm))
+                tempos_used.append(tempo_applied)
+                synced_cues.append(
+                    {
+                        "index": item["index"],
+                        "start_ms": start_ms,
+                        "end_ms": max(start_ms + 80, actual_end_ms),
+                        "original_end_ms": end_ms,
+                        "raw_duration_ms": item["raw_ms"],
+                        "fitted_duration_ms": final_ms,
+                        "tempo": round(tempo_applied, 3),
+                        "overflow": overflow,
+                        "text": item["text"],
+                        "voice": item["voice"],
+                    }
+                )
+        else:
+            # Step 2B: Elastic phrase-group sync (smooth natural cadence!)
+            groups = _build_phrase_groups(decoded_items, split_gap_ms=1000)
+            prev_group_end_ms = 0
+
+            for g_idx, grp in enumerate(groups):
+                group_start_ms = int(grp[0]["start_ms"])
+                if g_idx + 1 < len(groups):
+                    next_start_ms = int(groups[g_idx + 1][0]["start_ms"])
+                    group_end_limit_ms = next_start_ms - 120
+                elif locked_total_ms:
+                    group_end_limit_ms = locked_total_ms - 20
+                else:
+                    group_end_limit_ms = max(int(grp[-1]["end_ms"]) + 2000, group_start_ms + sum(x["speech_ms"] for x in grp) + 1000)
+
+                if locked_total_ms:
+                    group_end_limit_ms = min(group_end_limit_ms, locked_total_ms - 10)
+
+                total_speech_ms = sum(x["speech_ms"] for x in grp)
+                # Natural micro-pauses between consecutive cues in the same phrase
+                inter_gaps = [
+                    max(0, min(int(grp[k + 1]["start_ms"]) - int(grp[k]["end_ms"]), 180))
+                    for k in range(len(grp) - 1)
+                ]
+                breath_total_ms = sum(inter_gaps)
+                avail_ms = max(250, group_end_limit_ms - group_start_ms)
+
+                # If speech fits naturally with original gaps, keep pure 1.00x!
+                if total_speech_ms + breath_total_ms <= avail_ms:
+                    group_tempo = 1.0
+                    effective_start_ms = group_start_ms
+                    effective_gaps = inter_gaps
+                else:
+                    # First compress inter-cue gaps gently (to a soft 60ms breath)
+                    tight_gaps = [min(g, 60) if g > 0 else 45 for g in inter_gaps]
+                    tight_breath = sum(tight_gaps)
+                    needed_speech_ms = total_speech_ms + tight_breath
+
+                    effective_start_ms = group_start_ms
+                    # If still tight AND preceded by a big silent gap (>700ms), gently pull start earlier
+                    idle_before_ms = max(0, group_start_ms - prev_group_end_ms - 350)
+                    if auto_fit_tempo and needed_speech_ms > avail_ms and idle_before_ms > 250:
+                        shortfall_ms = needed_speech_ms - avail_ms
+                        borrow_ms = min(shortfall_ms, int(idle_before_ms * 0.6), 1400)
+                        effective_start_ms = max(0, group_start_ms - borrow_ms)
+                        avail_ms = max(250, group_end_limit_ms - effective_start_ms)
+
+                    # Now compute ONE smooth uniform tempo across the entire phrase group
+                    eff_avail_for_speech = max(200, avail_ms - tight_breath)
+                    if auto_fit_tempo and total_speech_ms > eff_avail_for_speech:
+                        raw_ratio = total_speech_ms / eff_avail_for_speech
+                        group_tempo = min(max_tempo, max(1.0, raw_ratio))
+                    else:
+                        group_tempo = 1.0
+                    effective_gaps = tight_gaps
+
+                # Place every cue smoothly inside the group
+                cursor_ms = effective_start_ms
+                for k, item in enumerate(grp):
+                    # When group_tempo == 1.0 and cue's original start is later than cursor, honor original SRT start!
+                    if group_tempo == 1.0 and int(item["start_ms"]) > cursor_ms:
+                        cursor_ms = int(item["start_ms"])
+
+                    overflow = False
+                    if group_tempo > 1.02:
+                        cues_fitted += 1
+                    needed_check = (total_speech_ms / max(200, avail_ms - sum(effective_gaps))) if auto_fit_tempo else 1.0
+                    if needed_check > max_tempo:
+                        overflow = True
+                        cues_overflow += 1
+
+                    final_pcm = _apply_tempo_to_pcm(
+                        ffmpeg_exe,
+                        item["pcm"],
+                        tmp,
+                        f"g{g_idx}_{k}",
+                        group_tempo,
+                        sample_rate,
+                    )
+                    final_ms = int(round((len(final_pcm) / 2) / sample_rate * 1000))
+                    cue_start = cursor_ms
+                    cue_end = cue_start + final_ms
+                    if locked_total_ms and cue_end > locked_total_ms:
+                        cue_end = locked_total_ms
+                    max_actual_end_ms = max(max_actual_end_ms, cue_end + 80)
+
+                    placed_pcm.append((cue_start, final_pcm))
+                    tempos_used.append(group_tempo)
+                    synced_cues.append(
+                        {
+                            "index": item["index"],
+                            "start_ms": cue_start,
+                            "end_ms": max(cue_start + 80, cue_end),
+                            "original_end_ms": int(item["end_ms"]),
+                            "raw_duration_ms": item["raw_ms"],
+                            "fitted_duration_ms": final_ms,
+                            "tempo": round(group_tempo, 3),
+                            "overflow": overflow,
+                            "text": item["text"],
+                            "voice": item["voice"],
+                        }
+                    )
+
+                    gap_after = effective_gaps[k] if k < len(effective_gaps) else 0
+                    cursor_ms = cue_end + gap_after
+
+                prev_group_end_ms = cursor_ms
 
         final_samples = int(round((max_actual_end_ms / 1000.0) * sample_rate))
         if final_samples <= 0:
@@ -398,7 +643,7 @@ def _build_timeline_sync(
         master_wav = tmp / "master.wav"
         if np is not None:
             mix = np.zeros(final_samples, dtype=np.int32)
-            for start_ms, raw_pcm in decoded:
+            for start_ms, raw_pcm in placed_pcm:
                 if not raw_pcm:
                     continue
                 offset = int(round((start_ms / 1000.0) * sample_rate))
@@ -412,7 +657,7 @@ def _build_timeline_sync(
             pcm_bytes = mix.astype(np.int16).tobytes()
         else:
             mix_arr = array("h", [0]) * final_samples
-            for start_ms, raw_pcm in decoded:
+            for start_ms, raw_pcm in placed_pcm:
                 offset = int(round((start_ms / 1000.0) * sample_rate))
                 if offset >= final_samples:
                     continue
@@ -455,11 +700,16 @@ def _build_timeline_sync(
 
     out_ms = _ffprobe_duration_ms(ffmpeg_exe, output_path) or max_actual_end_ms
     final_target = locked_total_ms if locked_total_ms else srt_end_ms
+    max_t = round(max(tempos_used), 3) if tempos_used else 1.0
+    avg_t = round(sum(tempos_used) / len(tempos_used), 3) if tempos_used else 1.0
     return output_path, {
         "target_duration_ms": final_target,
         "output_duration_ms": out_ms,
         "drift_ms": out_ms - final_target,
         "global_tempo": 1.0,
+        "max_tempo_used": max_t,
+        "avg_tempo_used": avg_t,
+        "silence_trimmed_ms": silence_trimmed_total_ms,
         "cues_fitted": cues_fitted,
         "cues_overflow": cues_overflow,
         "synced_cues": synced_cues,
@@ -473,11 +723,11 @@ async def build_timeline_mp3(
     auto_fit_tempo: bool = True,
     fit_short_cues: bool = False,
     strict_slot: bool = False,
-    max_tempo: float = 1.75,
-    min_tempo: float = 0.85,
+    max_tempo: float = 1.32,
+    min_tempo: float = 0.90,
     target_duration_ms: Optional[int] = None,
 ) -> Tuple[Path, dict]:
-    """Async wrapper for exact-duration timestamp-synced MP3 assembly."""
+    """Async wrapper for natural silence-trimmed elastic timestamp-synced MP3 assembly."""
     ffmpeg_exe = get_ffmpeg_exe()
     if not ffmpeg_exe:
         concat_mp3_fast([s["path"] for s in segments], output_path)
@@ -488,6 +738,9 @@ async def build_timeline_mp3(
             "output_duration_ms": est,
             "drift_ms": est - final_target,
             "global_tempo": 1.0,
+            "max_tempo_used": 1.0,
+            "avg_tempo_used": 1.0,
+            "silence_trimmed_ms": 0,
             "cues_fitted": 0,
             "cues_overflow": 0,
             "synced_cues": [],

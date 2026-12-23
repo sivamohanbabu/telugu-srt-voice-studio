@@ -260,3 +260,48 @@ def test_video_upload_exact_sync_and_mux(tmp_path: Path):
     # Cleanup uploaded video
     client.delete(f"/api/videos/{up['video_id']}")
 
+
+def test_silence_trim_and_elastic_phrase_sync(tmp_path: Path):
+    import asyncio
+    import subprocess
+    import wave
+    import numpy as np
+    from app.audio_merger import build_timeline_mp3, trim_pcm_silence
+
+    # 1. Verify silence trimming removes leading & trailing dead air cleanly
+    sr = 24000
+    lead = np.zeros(int(0.25 * sr), dtype=np.int16)
+    tone = (np.sin(2 * np.pi * 440 * np.arange(int(0.5 * sr)) / sr) * 12000).astype(np.int16)
+    trail = np.zeros(int(0.25 * sr), dtype=np.int16)
+    pcm = np.concatenate([lead, tone, trail]).tobytes()
+    trimmed_bytes, trimmed_ms = trim_pcm_silence(pcm, sample_rate=sr, pad_ms=20)
+    assert 430 <= trimmed_ms <= 490
+    assert 500 <= (len(trimmed_bytes) / 2 / sr * 1000) <= 580
+
+    # 2. Verify elastic phrase sync shares slack instead of spiking cue 1!
+    ff = get_ffmpeg_exe()
+    if not ff:
+        return
+    c1 = tmp_path / "c1.mp3"
+    c2 = tmp_path / "c2.mp3"
+    for p, dur in ((c1, 2.8), (c2, 1.4)):
+        subprocess.run(
+            [ff, "-y", "-hide_banner", "-loglevel", "error",
+             "-f", "lavfi", "-i", f"sine=frequency=500:duration={dur}",
+             "-ar", "24000", "-ac", "1", "-b:a", "48k", str(p)],
+            check=True,
+        )
+    out = tmp_path / "elastic.mp3"
+    segs = [
+        {"index": 1, "start_ms": 1000, "end_ms": 2600, "path": c1, "text": "ఒకటి", "voice": "te-IN-ShrutiNeural"},
+        {"index": 2, "start_ms": 2600, "end_ms": 5000, "path": c2, "text": "రెండు", "voice": "te-IN-ShrutiNeural"},
+    ]
+    _, rep = asyncio.run(
+        build_timeline_mp3(segs, out, auto_fit_tempo=True, strict_slot=False, max_tempo=1.32, target_duration_ms=5200)
+    )
+    # Without elastic grouping, cue 1 would be 2.8 / 1.6 = 1.75x!
+    # With elastic grouping across [1.0s, 5.18s], both share one smooth tempo (~1.02x)!
+    assert rep["max_tempo_used"] <= 1.15
+    assert rep["cues_overflow"] == 0
+    assert abs(rep["drift_ms"]) <= 80
+

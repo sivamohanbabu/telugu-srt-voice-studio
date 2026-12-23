@@ -238,7 +238,7 @@ class SynthesizeRequest(BaseModel):
     auto_fit_tempo: bool = True
     strict_slot: bool = False
     fit_short_cues: bool = False
-    max_tempo: float = Field(default=1.75, ge=1.1, le=2.8)
+    max_tempo: float = Field(default=1.32, ge=1.05, le=2.5)
     video_id: Optional[str] = None
     target_duration_ms: Optional[int] = Field(default=None, ge=500)
     scale_srt_to_target: bool = False

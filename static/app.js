@@ -923,10 +923,17 @@ function subscribeJobEvents(jobId) {
       el.syncAuditBanner.classList.remove("hidden");
       el.syncAuditBanner.classList.toggle("warn", !exact);
       el.syncAuditStatus.textContent = exact ? "EXACT SYNC ✓" : "SYNC CHECK";
-      const fitNote = rep.cues_fitted ? ` · ${rep.cues_fitted} cues speed-fitted` : "";
-      const overNote = rep.cues_overflow ? ` · ${rep.cues_overflow} clipped at max tempo` : "";
-      const gTempo = rep.global_tempo && rep.global_tempo !== 1 ? ` · tempo ${rep.global_tempo}×` : "";
-      el.syncAuditDetails.textContent = `Target: ${rep.target_formatted} · Output Audio: ${rep.output_formatted} · Δ ${rep.drift_ms >= 0 ? "+" : ""}${rep.drift_ms}ms${gTempo}${fitNote}${overNote}`;
+      const fitNote = rep.cues_fitted ? ` · ${rep.cues_fitted} cues fitted` : "";
+      const tempoNote =
+        rep.max_tempo_used && rep.max_tempo_used > 1.01
+          ? ` · max ${rep.max_tempo_used}× / avg ${rep.avg_tempo_used}×`
+          : " · 1.00× natural";
+      const trimNote =
+        rep.silence_trimmed_ms && rep.silence_trimmed_ms > 500
+          ? ` · trimmed ${(rep.silence_trimmed_ms / 1000).toFixed(1)}s dead air`
+          : "";
+      const overNote = rep.cues_overflow ? ` · ${rep.cues_overflow} clipped at cap` : "";
+      el.syncAuditDetails.textContent = `Target: ${rep.target_formatted} · Output: ${rep.output_formatted} · Δ ${rep.drift_ms >= 0 ? "+" : ""}${rep.drift_ms}ms${tempoNote}${trimNote}${fitNote}${overNote}`;
     }
 
     // Download Synced SRT
