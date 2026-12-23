@@ -47,62 +47,27 @@
         <!-- Voice Selection -->
         <section class="panel">
           <div class="panel-head">
-            <h2>Voice Profile</h2>
-            <span class="badge">te-IN Neural</span>
+            <h2>Language &amp; Voice Profile</h2>
+            <span class="badge" id="voiceLocaleBadge">te-IN Neural</span>
+          </div>
+
+          <div class="select-group">
+            <label class="select-label" for="languageSelect">1. Indian Language</label>
+            <select id="languageSelect" class="studio-select" aria-label="Select Indian language">
+              <option value="te-IN">Telugu (తెలుగు) — te-IN</option>
+            </select>
+          </div>
+
+          <div class="select-group">
+            <label class="select-label" for="voiceSelect">2. Voice Profile</label>
+            <select id="voiceSelect" class="studio-select" aria-label="Select voice profile">
+              <option value="te-IN-ShrutiNeural">Shruti (Female) — te-IN-ShrutiNeural</option>
+              <option value="te-IN-MohanNeural">Mohan (Male) — te-IN-MohanNeural</option>
+            </select>
           </div>
 
           <div class="voice-grid" id="voiceGrid">
-            <button
-              class="voice-card active"
-              type="button"
-              data-voice="te-IN-ShrutiNeural"
-              id="voiceCardFemale"
-            >
-              <div class="voice-card-top">
-                <span class="voice-avatar avatar-female">F</span>
-                <div class="voice-meta">
-                  <div class="voice-name">Shruti <span class="te-inline">శ్రుతి</span></div>
-                  <div class="voice-gender">Female · Clear &amp; Warm</div>
-                </div>
-                <span class="voice-check" aria-hidden="true">✓</span>
-              </div>
-              <div class="voice-card-bottom">
-                <span class="voice-id">te-IN-ShrutiNeural</span>
-                <span
-                  class="sample-btn"
-                  role="button"
-                  tabindex="0"
-                  data-sample="te-IN-ShrutiNeural"
-                  title="Hear instant voice sample"
-                >▶ Sample</span>
-              </div>
-            </button>
-
-            <button
-              class="voice-card"
-              type="button"
-              data-voice="te-IN-MohanNeural"
-              id="voiceCardMale"
-            >
-              <div class="voice-card-top">
-                <span class="voice-avatar avatar-male">M</span>
-                <div class="voice-meta">
-                  <div class="voice-name">Mohan <span class="te-inline">మోహన్</span></div>
-                  <div class="voice-gender">Male · Deep &amp; Crisp</div>
-                </div>
-                <span class="voice-check" aria-hidden="true">✓</span>
-              </div>
-              <div class="voice-card-bottom">
-                <span class="voice-id">te-IN-MohanNeural</span>
-                <span
-                  class="sample-btn"
-                  role="button"
-                  tabindex="0"
-                  data-sample="te-IN-MohanNeural"
-                  title="Hear instant voice sample"
-                >▶ Sample</span>
-              </div>
-            </button>
+            <!-- Dynamically rendered for the selected Indian language -->
           </div>
 
           <label class="toggle-row">

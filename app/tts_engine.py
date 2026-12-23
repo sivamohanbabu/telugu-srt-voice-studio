@@ -1,4 +1,4 @@
-"""Async low-latency Telugu TTS engine powered by edge-tts with concurrent workers & caching."""
+"""Async low-latency Indian Neural TTS engine powered by edge-tts with concurrent workers & caching."""
 
 from __future__ import annotations
 
@@ -14,31 +14,303 @@ import edge_tts
 
 from .srt_parser import TextChunk
 
-# Verified high-quality Telugu neural voices available via edge-tts
-TELUGU_VOICES: List[dict] = [
+# All 10 verified Indian locales supported by edge-tts (21 neural voices total)
+INDIAN_LANGUAGES: List[dict] = [
+    {
+        "locale": "te-IN",
+        "name": "Telugu",
+        "native_name": "తెలుగు",
+        "sample_text": "నమస్కారం! మీ SRT ఫైల్‌ను వేగంగా మరియు సహజమైన స్వరంతో ఆడియోగా మార్చడానికి నేను సిద్ధంగా ఉన్నాను.",
+    },
+    {
+        "locale": "hi-IN",
+        "name": "Hindi",
+        "native_name": "हिन्दी",
+        "sample_text": "नमस्ते! मैं आपकी SRT फ़ाइल को तेज़ और प्राकृतिक आवाज़ में ऑडियो बनाने के लिए तैयार हूँ।",
+    },
+    {
+        "locale": "ta-IN",
+        "name": "Tamil",
+        "native_name": "தமிழ்",
+        "sample_text": "வணக்கம்! உங்கள் SRT கோப்பை விரைவாகவும் இயல்பான குரலுடனும் ஆடியோவாக மாற்ற நான் தயாராக உள்ளேன்.",
+    },
+    {
+        "locale": "kn-IN",
+        "name": "Kannada",
+        "native_name": "ಕನ್ನಡ",
+        "sample_text": "ನಮಸ್ಕಾರ! ನಿಮ್ಮ SRT ಫೈಲ್ ಅನ್ನು ವೇಗವಾಗಿ ಮತ್ತು ಸಹಜ ಧ್ವನಿಯಲ್ಲಿ ಆಡಿಯೋ ಆಗಿ ಪರಿವರ್ತಿಸಲು ನಾನು ಸಿದ್ಧನಾಗಿದ್ದೇನೆ.",
+    },
+    {
+        "locale": "ml-IN",
+        "name": "Malayalam",
+        "native_name": "മലയാളം",
+        "sample_text": "നമസ്കാരം! നിങ്ങളുടെ SRT ഫയൽ വേഗത്തിലും സ്വാഭാവിക ശബ്ദത്തിലും ഓഡിയോയാക്കാൻ ഞാൻ തയ്യാറാണ്.",
+    },
+    {
+        "locale": "bn-IN",
+        "name": "Bengali",
+        "native_name": "বাংলা",
+        "sample_text": "নমস্কার! আপনার SRT ফাইলটিকে দ্রুত এবং স্বাভাবিক কণ্ঠে অডিওতে রূপান্তর করতে আমি প্রস্তুত।",
+    },
+    {
+        "locale": "mr-IN",
+        "name": "Marathi",
+        "native_name": "मराठी",
+        "sample_text": "नमस्कार! तुमची SRT फाईल जलद आणि नैसर्गिक आवाजात ऑडिओमध्ये रूपांतरित करण्यासाठी मी तयार आहे.",
+    },
+    {
+        "locale": "gu-IN",
+        "name": "Gujarati",
+        "native_name": "ગુજરાતી",
+        "sample_text": "નમસ્તે! તમારી SRT ફાઇલને ઝડપથી અને કુદરતી અવાજમાં ઑડિયોમાં રૂપાંતરિત કરવા હું તૈયાર છું.",
+    },
+    {
+        "locale": "ur-IN",
+        "name": "Urdu",
+        "native_name": "اردو",
+        "sample_text": "السلام علیکم! میں آپ کی SRT فائل کو تیزی اور قدرتی آواز کے ساتھ آڈیو میں تبدیل کرنے کے لیے تیار ہوں۔",
+    },
+    {
+        "locale": "en-IN",
+        "name": "English (India)",
+        "native_name": "Indian English",
+        "sample_text": "Hello! I am ready to convert your subtitle script into clear, natural speech with low latency.",
+    },
+]
+
+LANGUAGE_MAP: Dict[str, dict] = {lang["locale"]: lang for lang in INDIAN_LANGUAGES}
+
+# All 21 verified Indian neural voices from edge-tts
+INDIAN_VOICES: List[dict] = [
+    # Telugu
     {
         "id": "te-IN-ShrutiNeural",
         "name": "Shruti",
-        "telugu_name": "శ్రుతి",
+        "native_name": "శ్రుతి",
         "gender": "Female",
         "locale": "te-IN",
         "style": "Warm, clear & expressive",
-        "best_for": "E-learning, narration & tutorials",
         "sample_text": "నమస్కారం! నేను శ్రుతి. మీ తెలుగు SRT ఫైల్‌ను వేగంగా మరియు సహజమైన స్వరంతో ఆడియోగా మార్చడానికి నేను సిద్ధంగా ఉన్నాను.",
     },
     {
         "id": "te-IN-MohanNeural",
         "name": "Mohan",
-        "telugu_name": "మోహన్",
+        "native_name": "మోహన్",
         "gender": "Male",
         "locale": "te-IN",
         "style": "Deep, crisp & professional",
-        "best_for": "Tech courses, documentaries & explainers",
         "sample_text": "నమస్కారం! నేను మోహన్. తక్కువ లేటెన్సీతో స్పష్టమైన తెలుగు వాయిస్ ఓవర్‌ను రూపొందించడానికి నేను సిద్ధంగా ఉన్నాను.",
+    },
+    # Hindi
+    {
+        "id": "hi-IN-SwaraNeural",
+        "name": "Swara",
+        "native_name": "स्वरा",
+        "gender": "Female",
+        "locale": "hi-IN",
+        "style": "Clear, natural & smooth",
+        "sample_text": "नमस्ते! मैं स्वरा हूँ। आपकी हिन्दी SRT फ़ाइल को स्पष्ट और प्राकृतिक आवाज़ में बदलने के लिए तैयार हूँ।",
+    },
+    {
+        "id": "hi-IN-MadhurNeural",
+        "name": "Madhur",
+        "native_name": "मधुर",
+        "gender": "Male",
+        "locale": "hi-IN",
+        "style": "Warm, confident & steady",
+        "sample_text": "नमस्ते! मैं मधुर हूँ। आपकी हिन्दी स्क्रिप्ट को तेज़ और स्पष्ट ऑडियो में बदलने के लिए तैयार हूँ।",
+    },
+    # Tamil
+    {
+        "id": "ta-IN-PallaviNeural",
+        "name": "Pallavi",
+        "native_name": "பல்லவி",
+        "gender": "Female",
+        "locale": "ta-IN",
+        "style": "Clear, gentle & articulate",
+        "sample_text": "வணக்கம்! நான் பல்லவி. உங்கள் தமிழ் SRT கோப்பை இயல்பான குரலுடன் ஆடியோவாக மாற்ற தயாராக உள்ளேன்.",
+    },
+    {
+        "id": "ta-IN-ValluvarNeural",
+        "name": "Valluvar",
+        "native_name": "வள்ளுவர்",
+        "gender": "Male",
+        "locale": "ta-IN",
+        "style": "Deep, crisp & authoritative",
+        "sample_text": "வணக்கம்! நான் வள்ளுவர். தெளிவான தமிழ் குரல் பதிவை விரைவாக உருவாக்க நான் தயாராக உள்ளேன்.",
+    },
+    # Kannada
+    {
+        "id": "kn-IN-SapnaNeural",
+        "name": "Sapna",
+        "native_name": "ಸಪ್ನಾ",
+        "gender": "Female",
+        "locale": "kn-IN",
+        "style": "Clear, bright & friendly",
+        "sample_text": "ನಮಸ್ಕಾರ! ನಾನು ಸಪ್ನಾ. ನಿಮ್ಮ ಕನ್ನಡ SRT ಫೈಲ್ ಅನ್ನು ಸಹಜ ಧ್ವನಿಯಲ್ಲಿ ಆಡಿಯೋ ಆಗಿ ಮಾಡಲು ಸಿದ್ಧಳಾಗಿದ್ದೇನೆ.",
+    },
+    {
+        "id": "kn-IN-GaganNeural",
+        "name": "Gagan",
+        "native_name": "ಗಗನ್",
+        "gender": "Male",
+        "locale": "kn-IN",
+        "style": "Steady, crisp & professional",
+        "sample_text": "ನಮಸ್ಕಾರ! ನಾನು ಗಗನ್. ನಿಮ್ಮ ಕನ್ನಡ ಸ್ಕ್ರಿಪ್ಟ್ ಅನ್ನು ಸ್ಪಷ್ಟ ಆಡಿಯೋ ಆಗಿ ಪರಿವರ್ತಿಸಲು ಸಿದ್ಧನಾಗಿದ್ದೇನೆ.",
+    },
+    # Malayalam
+    {
+        "id": "ml-IN-SobhanaNeural",
+        "name": "Sobhana",
+        "native_name": "ശോഭന",
+        "gender": "Female",
+        "locale": "ml-IN",
+        "style": "Smooth, clear & warm",
+        "sample_text": "നമസ്കാരം! ഞാൻ ശോഭന. നിങ്ങളുടെ മലയാളം SRT ഫയൽ സ്വാഭാവിക ശബ്ദത്തിൽ ഓഡിയോയാക്കാൻ തയ്യാറാണ്.",
+    },
+    {
+        "id": "ml-IN-MidhunNeural",
+        "name": "Midhun",
+        "native_name": "മിഥുൻ",
+        "gender": "Male",
+        "locale": "ml-IN",
+        "style": "Clear, poised & balanced",
+        "sample_text": "നമസ്കാരം! ഞാൻ മിഥുൻ. വ്യക്തമായ മലയാളം വോയിസ് ഓവർ വേഗത്തിൽ തയ്യാറാക്കാൻ ഞാൻ തയ്യാറാണ്.",
+    },
+    # Bengali
+    {
+        "id": "bn-IN-TanishaaNeural",
+        "name": "Tanishaa",
+        "native_name": "তানিশা",
+        "gender": "Female",
+        "locale": "bn-IN",
+        "style": "Expressive, soft & natural",
+        "sample_text": "নমস্কার! আমি তানিশা। আপনার বাংলা SRT ফাইলটিকে স্বাভাবিক কণ্ঠে অডিওতে রূপান্তর করতে প্রস্তুত।",
+    },
+    {
+        "id": "bn-IN-BashkarNeural",
+        "name": "Bashkar",
+        "native_name": "ভাস্কর",
+        "gender": "Male",
+        "locale": "bn-IN",
+        "style": "Rich, clear & steady",
+        "sample_text": "নমস্কার! আমি ভাস্কর। আপনার বাংলা স্ক্রিপ্ট থেকে স্পষ্ট অডিও তৈরি করতে আমি প্রস্তুত।",
+    },
+    # Marathi
+    {
+        "id": "mr-IN-AarohiNeural",
+        "name": "Aarohi",
+        "native_name": "आरोही",
+        "gender": "Female",
+        "locale": "mr-IN",
+        "style": "Warm, clear & natural",
+        "sample_text": "नमस्कार! मी आरोही. तुमची मराठी SRT फाईल नैसर्गिक आवाजात ऑडिओमध्ये रूपांतरित करण्यासाठी तयार आहे.",
+    },
+    {
+        "id": "mr-IN-ManoharNeural",
+        "name": "Manohar",
+        "native_name": "मनोहर",
+        "gender": "Male",
+        "locale": "mr-IN",
+        "style": "Deep, crisp & professional",
+        "sample_text": "नमस्कार! मी मनोहर. तुमच्या मराठी स्क्रिप्टसाठी स्पष्ट व्हॉईसओव्हर तयार करण्यासाठी मी तयार आहे.",
+    },
+    # Gujarati
+    {
+        "id": "gu-IN-DhwaniNeural",
+        "name": "Dhwani",
+        "native_name": "ધ્વનિ",
+        "gender": "Female",
+        "locale": "gu-IN",
+        "style": "Clear, pleasant & lively",
+        "sample_text": "નમસ્તે! હું ધ્વનિ છું. તમારી ગુજરાતી SRT ફાઇલને કુદરતી અવાજમાં ઑડિયોમાં ફેરવવા તૈયાર છું.",
+    },
+    {
+        "id": "gu-IN-NiranjanNeural",
+        "name": "Niranjan",
+        "native_name": "નિરંજન",
+        "gender": "Male",
+        "locale": "gu-IN",
+        "style": "Warm, clear & steady",
+        "sample_text": "નમસ્તે! હું નિરંજન છું. તમારી ગુજરાતી સ્ક્રિપ્ટ માટે સ્પષ્ટ ઑડિયો બનાવવા તૈયાર છું.",
+    },
+    # Urdu (India)
+    {
+        "id": "ur-IN-GulNeural",
+        "name": "Gul",
+        "native_name": "گل",
+        "gender": "Female",
+        "locale": "ur-IN",
+        "style": "Graceful, clear & natural",
+        "sample_text": "السلام علیکم! میں گل ہوں۔ آپ کی اردو SRT فائل کو قدرتی آواز میں آڈیو بنانے کے لیے تیار ہوں۔",
+    },
+    {
+        "id": "ur-IN-SalmanNeural",
+        "name": "Salman",
+        "native_name": "سلمان",
+        "gender": "Male",
+        "locale": "ur-IN",
+        "style": "Deep, clear & refined",
+        "sample_text": "السلام علیکم! میں سلمان ہوں۔ آپ کے اردو اسکرپٹ کے لیے صاف اور واضح آڈیو بنانے کے لیے تیار ہوں۔",
+    },
+    # English (India)
+    {
+        "id": "en-IN-NeerjaNeural",
+        "name": "Neerja",
+        "native_name": "English (IN)",
+        "gender": "Female",
+        "locale": "en-IN",
+        "style": "Clear, polished & natural",
+        "sample_text": "Hello! I am Neerja. Ready to convert your subtitle script into crisp, natural Indian English audio.",
+    },
+    {
+        "id": "en-IN-NeerjaExpressiveNeural",
+        "name": "Neerja Expressive",
+        "native_name": "Preview",
+        "gender": "Female",
+        "locale": "en-IN",
+        "style": "Expressive & engaging (Preview)",
+        "sample_text": "Hello! I am Neerja Expressive. Let us bring your video script to life with warm, dynamic narration!",
+    },
+    {
+        "id": "en-IN-PrabhatNeural",
+        "name": "Prabhat",
+        "native_name": "English (IN)",
+        "gender": "Male",
+        "locale": "en-IN",
+        "style": "Crisp, steady & professional",
+        "sample_text": "Hello! I am Prabhat. Ready to generate fast, clear, timestamp-synced voiceover for your videos.",
     },
 ]
 
-VOICE_IDS = {v["id"] for v in TELUGU_VOICES}
+# Backward-compatible alias
+TELUGU_VOICES = [v for v in INDIAN_VOICES if v["locale"] == "te-IN"]
+VOICE_MAP: Dict[str, dict] = {v["id"]: v for v in INDIAN_VOICES}
+VOICE_IDS = set(VOICE_MAP.keys())
+
+
+def get_voice_meta(voice_id: str) -> dict:
+    return VOICE_MAP.get(voice_id) or INDIAN_VOICES[0]
+
+
+def get_dual_voice_pair(primary_voice_id: str) -> List[str]:
+    """Return one Female + one Male voice from the same Indian language for A/B comparison."""
+    meta = get_voice_meta(primary_voice_id)
+    locale_voices = [v for v in INDIAN_VOICES if v["locale"] == meta["locale"]]
+    female = next((v["id"] for v in locale_voices if v["gender"] == "Female"), None)
+    male = next((v["id"] for v in locale_voices if v["gender"] == "Male"), None)
+    pair: List[str] = []
+    if primary_voice_id in (female, male):
+        other = male if primary_voice_id == female else female
+        pair.append(primary_voice_id)
+        if other:
+            pair.append(other)
+    else:
+        if female:
+            pair.append(female)
+        if male:
+            pair.append(male)
+    return pair or [meta["id"]]
 
 
 def format_rate(rate_percent: int) -> str:
@@ -85,13 +357,12 @@ class TTSEngine:
         self._inflight: Dict[str, asyncio.Lock] = {}
 
     def _cache_path(self, key: str) -> Path:
-        # Shard by first 2 chars for clean filesystem scaling
         sub = self.cache_dir / key[:2]
         sub.mkdir(parents=True, exist_ok=True)
         return sub / f"{key}.mp3"
 
     def _remember(self, key: str, data: bytes) -> None:
-        if len(data) > 512_000:  # Don't pin huge blobs in RAM
+        if len(data) > 512_000:
             return
         if len(self._mem_cache) >= self._max_memory_items:
             oldest = next(iter(self._mem_cache))
@@ -106,7 +377,6 @@ class TTSEngine:
         return lock
 
     def clear_cache(self) -> int:
-        """Delete cached MP3 files and clear memory cache."""
         removed = 0
         self._mem_cache.clear()
         for p in self.cache_dir.rglob("*.mp3"):
@@ -136,9 +406,8 @@ class TTSEngine:
         volume_percent: int = 0,
         retries: int = 3,
     ) -> tuple[Path, bool, float, int]:
-        """Synthesize text (or return cached file). Returns (path, cache_hit, latency_ms, size_bytes)."""
         if voice not in VOICE_IDS:
-            voice = TELUGU_VOICES[0]["id"]
+            voice = INDIAN_VOICES[0]["id"]
 
         rate = format_rate(rate_percent)
         pitch = format_pitch(pitch_hz)
@@ -150,7 +419,6 @@ class TTSEngine:
         if path.exists() and path.stat().st_size > 200:
             return path, True, (time.perf_counter() - t0) * 1000.0, path.stat().st_size
 
-        # Deduplicate concurrent identical requests
         lock = self._get_lock(key)
         async with lock:
             if path.exists() and path.stat().st_size > 200:
@@ -201,22 +469,19 @@ class TTSEngine:
         pitch_hz: int = 0,
         volume_percent: int = 0,
     ) -> AsyncIterator[bytes]:
-        """Yield MP3 bytes immediately for ultra-low-latency live cue preview & sample audition."""
         if voice not in VOICE_IDS:
-            voice = TELUGU_VOICES[0]["id"]
+            voice = INDIAN_VOICES[0]["id"]
 
         rate = format_rate(rate_percent)
         pitch = format_pitch(pitch_hz)
         volume = format_volume(volume_percent)
         key = cache_key_for(text, voice, rate, pitch, volume)
 
-        # 1. Instant RAM hit
         cached = self._mem_cache.get(key)
         if cached:
             yield cached
             return
 
-        # 2. Instant disk hit
         path = self._cache_path(key)
         if path.exists() and path.stat().st_size > 200:
             data = path.read_bytes()
@@ -224,7 +489,6 @@ class TTSEngine:
             yield data
             return
 
-        # 3. Live pass-through streaming while populating cache
         comm = edge_tts.Communicate(
             text=text,
             voice=voice,
@@ -260,7 +524,6 @@ class TTSEngine:
         volume_percent: int = 0,
         on_chunk_done: Optional[Callable[[SynthesisResult, int, int], None]] = None,
     ) -> List[SynthesisResult]:
-        """Synthesize many chunks concurrently using a bounded worker semaphore."""
         sem = asyncio.Semaphore(max(1, min(10, concurrency)))
         total = len(chunks)
         completed = 0

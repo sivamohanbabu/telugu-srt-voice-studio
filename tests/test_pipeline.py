@@ -119,8 +119,20 @@ def test_api_endpoints():
 
     r_voices = client.get("/api/voices")
     assert r_voices.status_code == 200
-    ids = {v["id"] for v in r_voices.json()["voices"]}
-    assert ids == {"te-IN-ShrutiNeural", "te-IN-MohanNeural"}
+    vdata = r_voices.json()
+    assert len(vdata["languages"]) == 10
+    assert len(vdata["voices"]) == 21
+    assert vdata["default_locale"] == "te-IN"
+    ids = {v["id"] for v in vdata["voices"]}
+    assert {"te-IN-ShrutiNeural", "te-IN-MohanNeural", "hi-IN-SwaraNeural", "ta-IN-PallaviNeural", "en-IN-NeerjaNeural"}.issubset(ids)
+
+    r_te = client.get("/api/voices?locale=te-IN")
+    assert r_te.status_code == 200
+    assert {v["id"] for v in r_te.json()["voices"]} == {"te-IN-ShrutiNeural", "te-IN-MohanNeural"}
+
+    from app.tts_engine import get_dual_voice_pair
+    assert set(get_dual_voice_pair("hi-IN-SwaraNeural")) == {"hi-IN-SwaraNeural", "hi-IN-MadhurNeural"}
+    assert set(get_dual_voice_pair("ta-IN-ValluvarNeural")) == {"ta-IN-PallaviNeural", "ta-IN-ValluvarNeural"}
 
     r_demo = client.get("/api/demo-srt")
     assert r_demo.status_code == 200

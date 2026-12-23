@@ -245,11 +245,49 @@ code {
   color: var(--text-muted);
 }
 
+/* Language & Voice Dropdowns */
+.select-group {
+  margin-bottom: 10px;
+}
+
+.select-label {
+  display: block;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  margin-bottom: 4px;
+}
+
+.studio-select {
+  width: 100%;
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  padding: 8px 10px;
+  font-family: "Noto Sans Telugu", "Inter", sans-serif;
+  font-size: 0.82rem;
+  font-weight: 500;
+  cursor: pointer;
+  outline: none;
+  transition: border-color 0.12s, box-shadow 0.12s;
+}
+
+.studio-select:hover {
+  border-color: var(--blue);
+}
+
+.studio-select:focus {
+  border-color: var(--blue);
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.16);
+}
+
 /* Voice Cards */
 .voice-grid {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  margin-top: 10px;
 }
 
 .voice-card {

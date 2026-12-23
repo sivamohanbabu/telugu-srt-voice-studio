@@ -3,6 +3,9 @@
 const state = {
   filename: "telugu_audio.srt",
   cues: [],
+  languages: [],
+  voices: [],
+  locale: "te-IN",
   voice: "te-IN-ShrutiNeural",
   mode: "continuous",
   activeJobId: null,
@@ -31,8 +34,10 @@ const el = {
   cacheSize: document.getElementById("cacheSize"),
   clearCacheBtn: document.getElementById("clearCacheBtn"),
 
-  voiceCardFemale: document.getElementById("voiceCardFemale"),
-  voiceCardMale: document.getElementById("voiceCardMale"),
+  languageSelect: document.getElementById("languageSelect"),
+  voiceSelect: document.getElementById("voiceSelect"),
+  voiceLocaleBadge: document.getElementById("voiceLocaleBadge"),
+  voiceGrid: document.getElementById("voiceGrid"),
   dualVoiceToggle: document.getElementById("dualVoiceToggle"),
 
   modeContinuousBtn: document.getElementById("modeContinuousBtn"),
@@ -237,45 +242,170 @@ el.clearCacheBtn.addEventListener("click", async () => {
   refreshHealth();
 });
 
-// ---------- Voice & Mode Controls ----------
+// ---------- Indian Language & Voice Catalog ----------
+
+function getVoiceMeta(voiceId) {
+  return state.voices.find((v) => v.id === voiceId) || {
+    id: voiceId,
+    name: voiceId.includes("Mohan") ? "Mohan" : "Shruti",
+    native_name: "",
+    gender: voiceId.includes("Mohan") ? "Male" : "Female",
+    locale: state.locale,
+    style: "Neural voice",
+  };
+}
+
+function getLocaleVoices(locale = state.locale) {
+  return state.voices.filter((v) => v.locale === locale);
+}
+
+function getLanguageName(locale = state.locale) {
+  const lang = state.languages.find((l) => l.locale === locale);
+  return lang ? lang.name : locale;
+}
+
+async function loadVoiceCatalog() {
+  try {
+    const res = await fetch("/api/voices");
+    const data = await res.json();
+    state.languages = data.languages || [];
+    state.voices = data.voices || [];
+    state.locale = data.default_locale || "te-IN";
+
+    el.languageSelect.innerHTML = "";
+    for (const lang of state.languages) {
+      const opt = document.createElement("option");
+      opt.value = lang.locale;
+      opt.textContent = `${lang.name} (${lang.native_name}) — ${lang.locale}`;
+      el.languageSelect.appendChild(opt);
+    }
+    el.languageSelect.value = state.locale;
+    applyLocale(state.locale);
+  } catch {
+    toast("Failed to load Indian voice catalog.");
+  }
+}
+
+function applyLocale(locale, preferredVoiceId = null) {
+  state.locale = locale;
+  el.voiceLocaleBadge.textContent = `${locale} Neural`;
+
+  const locVoices = getLocaleVoices(locale);
+  if (!locVoices.length) return;
+
+  // Populate Voice Profile dropdown
+  el.voiceSelect.innerHTML = "";
+  for (const v of locVoices) {
+    const opt = document.createElement("option");
+    opt.value = v.id;
+    opt.textContent = `${v.name} (${v.gender}) — ${v.id}`;
+    el.voiceSelect.appendChild(opt);
+  }
+
+  const nextVoice =
+    (preferredVoiceId && locVoices.some((v) => v.id === preferredVoiceId))
+      ? preferredVoiceId
+      : locVoices[0].id;
+  state.voice = nextVoice;
+  el.voiceSelect.value = nextVoice;
+
+  renderVoiceCards(locVoices);
+  // Update button label cleanly to reflect language when idle
+  if (!el.generateSpinner || el.generateSpinner.classList.contains("hidden")) {
+    el.generateBtnText.textContent = `Generate ${getLanguageName(locale)} Audio`;
+  }
+  // Re-render cue rows so per-cue override dropdowns reflect selected language voices
+  if (state.cues.length > 0) {
+    renderCues();
+  }
+}
+
+function renderVoiceCards(locVoices) {
+  el.voiceGrid.innerHTML = "";
+  for (const v of locVoices) {
+    const isFemale = v.gender === "Female";
+    const card = document.createElement("button");
+    card.type = "button";
+    card.className = `voice-card${v.id === state.voice ? " active" : ""}`;
+    card.dataset.voice = v.id;
+
+    const top = document.createElement("div");
+    top.className = "voice-card-top";
+    top.innerHTML = `
+      <span class="voice-avatar ${isFemale ? "avatar-female" : "avatar-male"}">${isFemale ? "F" : "M"}</span>
+      <div class="voice-meta">
+        <div class="voice-name">${v.name} <span class="te-inline">${v.native_name || ""}</span></div>
+        <div class="voice-gender">${v.gender} · ${v.style}</div>
+      </div>
+      <span class="voice-check" aria-hidden="true">✓</span>
+    `;
+
+    const bottom = document.createElement("div");
+    bottom.className = "voice-card-bottom";
+    const idSpan = document.createElement("span");
+    idSpan.className = "voice-id";
+    idSpan.textContent = v.id;
+    const sampleBtn = document.createElement("span");
+    sampleBtn.className = "sample-btn";
+    sampleBtn.setAttribute("role", "button");
+    sampleBtn.setAttribute("tabindex", "0");
+    sampleBtn.dataset.sample = v.id;
+    sampleBtn.title = `Hear instant ${v.name} sample`;
+    sampleBtn.textContent = "▶ Sample";
+    sampleBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      playVoiceSample(v.id, sampleBtn);
+    });
+    bottom.append(idSpan, sampleBtn);
+
+    card.append(top, bottom);
+    card.addEventListener("click", (e) => {
+      if (e.target.closest(".sample-btn")) return;
+      setVoice(v.id);
+    });
+    el.voiceGrid.appendChild(card);
+  }
+}
+
+async function playVoiceSample(voiceId, btn) {
+  const meta = getVoiceMeta(voiceId);
+  const orig = btn.textContent;
+  btn.textContent = "Loading…";
+  try {
+    const params = new URLSearchParams({
+      voice: voiceId,
+      rate_percent: el.rateSlider.value,
+      pitch_hz: el.pitchSlider.value,
+      volume_percent: el.volumeSlider.value,
+    });
+    el.mainAudio.pause();
+    el.cueAudio.src = `/api/preview?${params.toString()}&_=${Date.now()}`;
+    await el.cueAudio.play();
+    toast(`Playing ${meta.name} (${meta.gender}) sample`);
+  } catch {
+    toast("Unable to play sample — check internet connection for neural voices.");
+  } finally {
+    setTimeout(() => { btn.textContent = orig; }, 450);
+  }
+}
 
 function setVoice(voiceId) {
   state.voice = voiceId;
-  [el.voiceCardFemale, el.voiceCardMale].forEach((card) => {
+  if (el.voiceSelect.value !== voiceId) {
+    el.voiceSelect.value = voiceId;
+  }
+  el.voiceGrid.querySelectorAll(".voice-card").forEach((card) => {
     card.classList.toggle("active", card.dataset.voice === voiceId);
   });
 }
 
-[el.voiceCardFemale, el.voiceCardMale].forEach((card) => {
-  card.addEventListener("click", (e) => {
-    if (e.target.closest(".sample-btn")) return;
-    setVoice(card.dataset.voice);
-  });
+el.languageSelect.addEventListener("change", () => {
+  applyLocale(el.languageSelect.value);
+  toast(`Switched language to ${getLanguageName(el.languageSelect.value)}`);
 });
 
-document.querySelectorAll(".sample-btn").forEach((btn) => {
-  btn.addEventListener("click", async (e) => {
-    e.stopPropagation();
-    const voiceId = btn.dataset.sample;
-    const orig = btn.textContent;
-    btn.textContent = "Loading…";
-    try {
-      const params = new URLSearchParams({
-        voice: voiceId,
-        rate_percent: el.rateSlider.value,
-        pitch_hz: el.pitchSlider.value,
-        volume_percent: el.volumeSlider.value,
-      });
-      el.mainAudio.pause();
-      el.cueAudio.src = `/api/preview?${params.toString()}&_=${Date.now()}`;
-      await el.cueAudio.play();
-      toast(`Playing ${voiceId.includes("Shruti") ? "Shruti (Female)" : "Mohan (Male)"} sample`);
-    } catch {
-      toast("Unable to play sample — check internet connection for neural voices.");
-    } finally {
-      setTimeout(() => { btn.textContent = orig; }, 450);
-    }
-  });
+el.voiceSelect.addEventListener("change", () => {
+  setVoice(el.voiceSelect.value);
 });
 
 function setMode(mode) {
@@ -640,11 +770,23 @@ function renderCues() {
     const vSel = document.createElement("select");
     vSel.className = "cue-voice-select";
     vSel.title = "Per-cue voice override";
-    vSel.innerHTML = `
-      <option value="">Auto</option>
-      <option value="te-IN-ShrutiNeural">F · Shruti</option>
-      <option value="te-IN-MohanNeural">M · Mohan</option>
-    `;
+    const autoOpt = document.createElement("option");
+    autoOpt.value = "";
+    autoOpt.textContent = "Auto";
+    vSel.appendChild(autoOpt);
+    for (const lv of getLocaleVoices()) {
+      const o = document.createElement("option");
+      o.value = lv.id;
+      o.textContent = `${lv.gender[0]} · ${lv.name}`;
+      vSel.appendChild(o);
+    }
+    if (cue.voice && !getLocaleVoices().some((lv) => lv.id === cue.voice)) {
+      const ov = getVoiceMeta(cue.voice);
+      const extra = document.createElement("option");
+      extra.value = ov.id;
+      extra.textContent = `${ov.gender[0]} · ${ov.name}`;
+      vSel.appendChild(extra);
+    }
     vSel.value = cue.voice || "";
     vSel.addEventListener("change", () => {
       cue.voice = vSel.value || null;
@@ -756,7 +898,9 @@ async function streamSingleCue(cue, btn) {
 function setGeneratingUI(active) {
   el.generateBtn.disabled = active || state.cues.length === 0;
   el.generateSpinner.classList.toggle("hidden", !active);
-  el.generateBtnText.textContent = active ? "Synthesizing..." : "Generate Telugu Audio";
+  el.generateBtnText.textContent = active
+    ? "Synthesizing..."
+    : `Generate ${getLanguageName()} Audio`;
 }
 
 function setStatusBadge(status, label) {
@@ -834,12 +978,11 @@ el.generateBtn.addEventListener("click", async () => {
     state.activeJobId = job.job_id;
     state.activeJobVoices = job.target_voices;
     state.activePlaybackVoice = state.voice;
+    const vMeta = getVoiceMeta(state.voice);
     el.playerTrackTitle.textContent = `${state.filename} · ${
       el.dualVoiceToggle.checked
-        ? "Male & Female"
-        : state.voice.includes("Shruti")
-        ? "Shruti (Female)"
-        : "Mohan (Male)"
+        ? `${getLanguageName(vMeta.locale)} (Female & Male)`
+        : `${vMeta.name} (${vMeta.gender})`
     }`;
 
     subscribeJobEvents(job.job_id);
@@ -861,7 +1004,7 @@ function updateChunkMap(lastChunk) {
     state.chunkChips.set(key, chip);
     el.chunkMap.appendChild(chip);
   }
-  const tag = lastChunk.voice.includes("Shruti") ? "F" : "M";
+  const tag = getVoiceMeta(lastChunk.voice).gender === "Female" ? "F" : "M";
   chip.className = `chunk-chip ${lastChunk.cache_hit ? "hit" : "ready"}`;
   chip.textContent = `${tag}${lastChunk.chunk_index + 1} · ${
     lastChunk.cache_hit ? "cache" : `${Math.round(lastChunk.latency_ms)}ms`
@@ -951,10 +1094,18 @@ function subscribeJobEvents(jobId) {
 
     // Setup A/B voice switcher if both generated
     if (data.output_voices.length > 1) {
+      el.abSwitcher.innerHTML = `<span class="ab-label">A/B Voice</span>`;
+      for (const vid of data.output_voices) {
+        const vm = getVoiceMeta(vid);
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = `ab-btn${vid === primaryVoice ? " active" : ""}`;
+        btn.dataset.abVoice = vid;
+        btn.textContent = `${vm.gender} · ${vm.name}`;
+        btn.addEventListener("click", () => switchAbVoice(vid));
+        el.abSwitcher.appendChild(btn);
+      }
       el.abSwitcher.classList.remove("hidden");
-      document.querySelectorAll(".ab-btn").forEach((b) => {
-        b.classList.toggle("active", b.dataset.abVoice === primaryVoice);
-      });
       el.downloadZipBtn.href = `/api/jobs/${jobId}/bundle`;
       el.downloadZipBtn.classList.remove("hidden");
     }
@@ -1009,21 +1160,19 @@ function loadMainTrack(jobId, voiceId, preservePosition) {
   }
 }
 
-document.querySelectorAll(".ab-btn").forEach((btn) => {
-  btn.addEventListener("click", () => {
-    const vid = btn.dataset.abVoice;
-    if (!state.activeJobId || vid === state.activePlaybackVoice) return;
-    state.activePlaybackVoice = vid;
-    document.querySelectorAll(".ab-btn").forEach((b) =>
-      b.classList.toggle("active", b.dataset.abVoice === vid)
-    );
-    loadMainTrack(state.activeJobId, vid, true);
-    if (!el.downloadMp4Btn.classList.contains("hidden")) {
-      el.downloadMp4Btn.href = `/api/jobs/${state.activeJobId}/video?voice=${encodeURIComponent(vid)}&download=true`;
-    }
-    toast(`Switched to ${vid.includes("Shruti") ? "Shruti (Female)" : "Mohan (Male)"}`);
-  });
-});
+function switchAbVoice(vid) {
+  if (!state.activeJobId || vid === state.activePlaybackVoice) return;
+  state.activePlaybackVoice = vid;
+  el.abSwitcher.querySelectorAll(".ab-btn").forEach((b) =>
+    b.classList.toggle("active", b.dataset.abVoice === vid)
+  );
+  loadMainTrack(state.activeJobId, vid, true);
+  if (!el.downloadMp4Btn.classList.contains("hidden")) {
+    el.downloadMp4Btn.href = `/api/jobs/${state.activeJobId}/video?voice=${encodeURIComponent(vid)}&download=true`;
+  }
+  const vm = getVoiceMeta(vid);
+  toast(`Switched to ${vm.name} (${vm.gender})`);
+}
 
 // ---------- Audio Player & Live Waveform ----------
 
@@ -1184,5 +1333,6 @@ function highlightActiveCue(curMs) {
 
 // Init
 syncSliderLabels();
+loadVoiceCatalog();
 refreshHealth();
 drawWaveform();

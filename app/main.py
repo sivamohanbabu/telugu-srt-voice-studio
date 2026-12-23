@@ -38,7 +38,15 @@ from .srt_parser import (
     serialize_srt,
     summarize_cues,
 )
-from .tts_engine import TELUGU_VOICES, TTSEngine, VOICE_IDS
+from .tts_engine import (
+    INDIAN_LANGUAGES,
+    INDIAN_VOICES,
+    TELUGU_VOICES,
+    TTSEngine,
+    VOICE_IDS,
+    get_dual_voice_pair,
+    get_voice_meta,
+)
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 STATIC_DIR = BASE_DIR / "static"
@@ -296,15 +304,25 @@ async def health() -> dict:
     return {
         "status": "ok",
         "ffmpeg_available": get_ffmpeg_exe() is not None,
-        "voices": len(TELUGU_VOICES),
+        "languages": len(INDIAN_LANGUAGES),
+        "voices": len(INDIAN_VOICES),
         "cache": engine.cache_stats(),
         "uploaded_videos": len(VIDEOS),
     }
 
 
 @app.get("/api/voices")
-async def list_voices() -> dict:
-    return {"voices": TELUGU_VOICES}
+async def list_voices(locale: Optional[str] = Query(default=None)) -> dict:
+    voices = (
+        [v for v in INDIAN_VOICES if v["locale"] == locale]
+        if locale
+        else INDIAN_VOICES
+    )
+    return {
+        "default_locale": "te-IN",
+        "languages": INDIAN_LANGUAGES,
+        "voices": voices,
+    }
 
 
 # ---------- Video Upload & Exact Duration Sync ----------
@@ -509,7 +527,7 @@ async def preview_voice(
     pitch_hz: int = Query(default=0, ge=-40, le=40),
     volume_percent: int = Query(default=0, ge=-40, le=40),
 ) -> StreamingResponse:
-    voice_meta = next((v for v in TELUGU_VOICES if v["id"] == voice), TELUGU_VOICES[0])
+    voice_meta = get_voice_meta(voice)
     return StreamingResponse(
         engine.stream_audio_bytes(
             voice_meta["sample_text"],
@@ -573,8 +591,8 @@ async def create_job(req: SynthesizeRequest) -> dict:
     if req.scale_srt_to_target and locked_target_ms:
         cues = scale_cues_to_duration(cues, locked_target_ms, preserve_lead_in=True)
 
-    primary_voice = req.voice if req.voice in VOICE_IDS else TELUGU_VOICES[0]["id"]
-    target_voices = [v["id"] for v in TELUGU_VOICES] if req.dual_voice else [primary_voice]
+    primary_voice = req.voice if req.voice in VOICE_IDS else INDIAN_VOICES[0]["id"]
+    target_voices = get_dual_voice_pair(primary_voice) if req.dual_voice else [primary_voice]
 
     plans: Dict[str, List[TextChunk]] = {}
     total_chunks = 0
@@ -656,7 +674,8 @@ async def create_job(req: SynthesizeRequest) -> dict:
                 job.status = "merging"
                 job.publish("progress", job.snapshot())
 
-                voice_tag = "female" if "Shruti" in vid else "male"
+                vmeta = get_voice_meta(vid)
+                voice_tag = f"{vmeta['gender'].lower()}_{vmeta['name'].replace(' ', '_')}"
                 out_path = OUTPUT_DIR / f"{job_id}_{safe_title}_{voice_tag}.mp3"
 
                 if req.mode == "timeline":
@@ -853,7 +872,8 @@ async def get_job_audio(
     if not path or not path.exists():
         raise HTTPException(status_code=404, detail="Output audio file not found.")
 
-    voice_tag = "female" if "Shruti" in vid else "male"
+    vmeta = get_voice_meta(vid)
+    voice_tag = f"{vmeta['gender'].lower()}_{vmeta['name'].replace(' ', '_')}"
     dl_name = f"{job.title}_{voice_tag}.mp3"
     headers = {"Content-Disposition": f'attachment; filename="{dl_name}"'} if download else {}
     return FileResponse(path, media_type="audio/mpeg", filename=dl_name, headers=headers)
@@ -874,7 +894,8 @@ async def get_job_video(
     if not path or not path.exists():
         raise HTTPException(status_code=404, detail="Muxed video not available for this job.")
 
-    voice_tag = "female" if "Shruti" in vid else "male"
+    vmeta = get_voice_meta(vid)
+    voice_tag = f"{vmeta['gender'].lower()}_{vmeta['name'].replace(' ', '_')}"
     dl_name = f"{job.title}_{voice_tag}_synced.mp4"
     headers = {"Content-Disposition": f'attachment; filename="{dl_name}"'} if download else {}
     return FileResponse(path, media_type="video/mp4", filename=dl_name, headers=headers)
@@ -918,11 +939,13 @@ async def download_job_bundle(job_id: str) -> FileResponse:
         with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_STORED) as zf:
             for vid, p in job.output_files.items():
                 if p.exists():
-                    tag = "female_Shruti" if "Shruti" in vid else "male_Mohan"
+                    vm = get_voice_meta(vid)
+                    tag = f"{vm['gender'].lower()}_{vm['name'].replace(' ', '_')}"
                     zf.write(p, arcname=f"{job.title}_{tag}.mp3")
             for vid, vp in job.muxed_videos.items():
                 if vp.exists():
-                    tag = "female_Shruti" if "Shruti" in vid else "male_Mohan"
+                    vm = get_voice_meta(vid)
+                    tag = f"{vm['gender'].lower()}_{vm['name'].replace(' ', '_')}"
                     zf.write(vp, arcname=f"{job.title}_{tag}_synced.mp4")
             if job.synced_srt_path and job.synced_srt_path.exists():
                 zf.write(job.synced_srt_path, arcname=f"{job.title}_synced.srt")

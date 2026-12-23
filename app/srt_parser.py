@@ -85,11 +85,11 @@ def clean_subtitle_text(
     cleaned = cleaned.replace("\r\n", " ").replace("\n", " ").replace("\r", " ")
 
     if normalize_zwnj:
-        # Remove zero-width non-joiner between Latin/ASCII word and Telugu suffix
+        # Remove zero-width non-joiner between Latin/ASCII word and Indic/Urdu suffix
         # (e.g., "Platform\u200cకు" -> "Platform కు") so TTS pronounces the English
-        # term and Telugu suffix cleanly instead of dropping the English token.
+        # term and native suffix cleanly instead of dropping the English token.
         cleaned = re.sub(
-            rf"([A-Za-z0-9])\s*{ZWNJ}+\s*([\u0C00-\u0C7F])",
+            rf"([A-Za-z0-9])\s*{ZWNJ}+\s*([\u0600-\u06FF\u0900-\u0DFF])",
             r"\1 \2",
             cleaned,
         )
