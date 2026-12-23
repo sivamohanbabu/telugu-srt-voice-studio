@@ -110,9 +110,18 @@ telugu-srt-voice-studio/
 
 ## Docker
 
+Pull and run the official prebuilt image from [Docker Hub](https://hub.docker.com/r/veludurthi/swarasrt):
+
 ```bash
-docker build -t swarasrt .
-docker run -p 8000:8000 swarasrt
+docker pull veludurthi/swarasrt:latest
+docker run --rm -p 8000:8000 veludurthi/swarasrt:latest
+```
+
+Then open `http://127.0.0.1:8000`. Or build locally from source:
+
+```bash
+docker build -t veludurthi/swarasrt:latest .
+docker run --rm -p 8000:8000 veludurthi/swarasrt:latest
 ```
 
 ## License
