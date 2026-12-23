@@ -10,7 +10,7 @@
     href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Noto+Sans+Telugu:wght@400;500;600;700&display=swap"
     rel="stylesheet"
   />
-  <link rel="stylesheet" href="/static/styles.css?v=2.1" />
+  <link rel="stylesheet" href="/static/styles.css?v=2.2" />
 </head>
 <body>
   <div class="app-shell">
@@ -429,6 +429,52 @@
           </div>
         </section>
 
+        <!-- Multi-Language Batch Studio -->
+        <section class="batch-card" id="batchCard">
+          <div class="embed-header">
+            <div>
+              <h2>Multi-Language Batch Studio</h2>
+              <p class="embed-sub">Upload separate <code>.srt</code> files for multiple Indian languages and generate all audio tracks in parallel using one shared high-speed worker pool.</p>
+            </div>
+            <span class="badge">Parallel · All-in-One ZIP</span>
+          </div>
+
+          <div class="batch-dropzone" id="batchBulkDropzone">
+            <input type="file" id="batchBulkInput" accept=".srt,.txt" multiple hidden />
+            <div>
+              <div class="drop-title">Drop multiple language <code>.srt</code> files at once</div>
+              <div class="drop-sub">Auto-matches filenames like <code>*_te.srt</code>, <code>*_hi.srt</code>, <code>*_ta.srt</code>, <code>*_kn.srt</code>, <code>*_ml.srt</code>, <code>*_bn.srt</code>, <code>*_mr.srt</code>, <code>*_gu.srt</code>, <code>*_ur.srt</code>, <code>*_en.srt</code></div>
+            </div>
+            <div class="dropzone-actions">
+              <button class="btn-secondary btn-sm" id="batchBulkBtn" type="button">Upload Multiple SRTs</button>
+              <button class="btn-ghost btn-sm" id="batchClearAllBtn" type="button">Clear All</button>
+            </div>
+          </div>
+
+          <div class="batch-list" id="batchLangList"></div>
+
+          <div class="batch-footer">
+            <div class="batch-footer-left">
+              <label class="select-label" for="batchConcurrencySelect">Global Parallel Workers</label>
+              <select id="batchConcurrencySelect" class="studio-select batch-conc-select">
+                <option value="6">6× Safe</option>
+                <option value="10" selected>10× Fast (Recommended)</option>
+                <option value="14">14× Turbo</option>
+              </select>
+              <span class="batch-ready-count mono" id="batchReadyCount">0 languages ready</span>
+            </div>
+            <div class="batch-footer-right">
+              <a class="btn-secondary btn-sm hidden" id="batchDownloadZipBtn" href="#" download>
+                Download All (ZIP)
+              </a>
+              <button class="btn-primary btn-sm-inline" id="batchRunBtn" type="button" disabled>
+                <span class="btn-spinner hidden" id="batchSpinner"></span>
+                <span id="batchRunBtnText">Generate All Selected Languages</span>
+              </button>
+            </div>
+          </div>
+        </section>
+
         <!-- Standalone Embed Audio into Video Tool -->
         <section class="embed-card" id="embedCard">
           <div class="embed-header">
@@ -534,6 +580,6 @@
     </div>
   </div>
 
-  <script type="module" src="/static/app.js?v=2.1"></script>
+  <script type="module" src="/static/app.js?v=2.2"></script>
 </body>
 </html>

@@ -26,6 +26,8 @@ const state = {
   targetDurationMs: null,
   embedVideoFile: null,
   embedAudioFile: null,
+  batchItems: {},
+  batchEventSource: null,
 };
 
 // Elements
@@ -162,6 +164,18 @@ const el = {
   embedResultMeta: document.getElementById("embedResultMeta"),
   embedDownloadBtn: document.getElementById("embedDownloadBtn"),
   embedPreviewVideo: document.getElementById("embedPreviewVideo"),
+
+  batchBulkDropzone: document.getElementById("batchBulkDropzone"),
+  batchBulkInput: document.getElementById("batchBulkInput"),
+  batchBulkBtn: document.getElementById("batchBulkBtn"),
+  batchClearAllBtn: document.getElementById("batchClearAllBtn"),
+  batchLangList: document.getElementById("batchLangList"),
+  batchConcurrencySelect: document.getElementById("batchConcurrencySelect"),
+  batchReadyCount: document.getElementById("batchReadyCount"),
+  batchDownloadZipBtn: document.getElementById("batchDownloadZipBtn"),
+  batchRunBtn: document.getElementById("batchRunBtn"),
+  batchSpinner: document.getElementById("batchSpinner"),
+  batchRunBtnText: document.getElementById("batchRunBtnText"),
 };
 
 // ---------- Utilities ----------
@@ -304,6 +318,7 @@ async function loadVoiceCatalog() {
     }
     el.languageSelect.value = state.locale;
     applyLocale(state.locale);
+    renderBatchRows();
   } catch {
     toast("Failed to load Indian voice catalog.");
   }
@@ -1436,6 +1451,320 @@ el.embedRunBtn.addEventListener("click", async () => {
     el.embedSpinner.classList.add("hidden");
     el.embedRunBtnText.textContent = "Embed Audio into Video";
     syncEmbedState();
+  }
+});
+
+// ---------- Multi-Language Batch Studio ----------
+
+function guessLocaleFromFilename(name) {
+  const lower = (name || "").toLowerCase();
+  const map = [
+    ["te-IN", /([_\-\.]te(?:[_\-\.]|$)|telugu)/],
+    ["hi-IN", /([_\-\.]hi(?:[_\-\.]|$)|hindi)/],
+    ["ta-IN", /([_\-\.]ta(?:[_\-\.]|$)|tamil)/],
+    ["kn-IN", /([_\-\.]kn(?:[_\-\.]|$)|kannada)/],
+    ["ml-IN", /([_\-\.]ml(?:[_\-\.]|$)|malayalam)/],
+    ["bn-IN", /([_\-\.]bn(?:[_\-\.]|$)|bengali|bangla)/],
+    ["mr-IN", /([_\-\.]mr(?:[_\-\.]|$)|marathi)/],
+    ["gu-IN", /([_\-\.]gu(?:[_\-\.]|$)|gujarati)/],
+    ["ur-IN", /([_\-\.]ur(?:[_\-\.]|$)|urdu)/],
+    ["en-IN", /([_\-\.]en(?:[_\-\.]|$)|english)/],
+  ];
+  for (const [locale, rx] of map) {
+    if (rx.test(lower)) return locale;
+  }
+  return null;
+}
+
+function updateBatchSummary() {
+  const ready = Object.values(state.batchItems).filter((it) => it && it.srtContent).length;
+  el.batchReadyCount.textContent = `${ready} language${ready === 1 ? "" : "s"} ready`;
+  el.batchRunBtn.disabled = ready === 0;
+}
+
+function renderBatchRows(progressMap = null) {
+  if (!el.batchLangList) return;
+  el.batchLangList.innerHTML = "";
+  for (const lang of state.languages) {
+    const loc = lang.locale;
+    const locVoices = getLocaleVoices(loc);
+    if (!state.batchItems[loc]) {
+      state.batchItems[loc] = {
+        locale: loc,
+        voice: locVoices[0]?.id || "",
+        dualVoice: false,
+        fileName: "",
+        srtContent: "",
+      };
+    }
+    const item = state.batchItems[loc];
+    const prog = progressMap?.get(loc) || null;
+
+    const row = document.createElement("div");
+    row.className = "batch-row";
+    if (item.srtContent) row.classList.add("has-srt");
+    if (prog?.status === "done") row.classList.add("done");
+    if (prog?.status === "error") row.classList.add("error");
+    row.dataset.locale = loc;
+
+    const top = document.createElement("div");
+    top.className = "batch-row-top";
+    top.innerHTML = `
+      <div>
+        <span class="batch-lang-title">${lang.name} <span class="te-inline">${lang.native_name}</span></span>
+        <span class="batch-lang-code">${loc}</span>
+      </div>
+      <span class="batch-file-tag" title="${item.fileName || "No SRT uploaded"}">${item.fileName || "No SRT"}</span>
+    `;
+
+    const controls = document.createElement("div");
+    controls.className = "batch-row-controls";
+
+    const fileInput = document.createElement("input");
+    fileInput.type = "file";
+    fileInput.accept = ".srt,.txt";
+    fileInput.hidden = true;
+    fileInput.addEventListener("change", async (e) => {
+      const f = e.target.files?.[0];
+      if (!f) return;
+      item.fileName = f.name;
+      item.srtContent = await f.text();
+      renderBatchRows();
+      toast(`Attached ${f.name} to ${lang.name}`);
+      e.target.value = "";
+    });
+
+    const uploadBtn = document.createElement("button");
+    uploadBtn.type = "button";
+    uploadBtn.className = "btn-secondary btn-sm";
+    uploadBtn.textContent = item.srtContent ? "Replace SRT" : "Upload SRT";
+    uploadBtn.addEventListener("click", () => fileInput.click());
+
+    const vSel = document.createElement("select");
+    vSel.className = "studio-select batch-voice-sel";
+    for (const v of locVoices) {
+      const o = document.createElement("option");
+      o.value = v.id;
+      o.textContent = `${v.name} (${v.gender[0]})`;
+      vSel.appendChild(o);
+    }
+    vSel.value = item.voice || (locVoices[0]?.id || "");
+    vSel.addEventListener("change", () => { item.voice = vSel.value; });
+
+    const dualLbl = document.createElement("label");
+    dualLbl.className = "batch-dual-lbl";
+    const dualChk = document.createElement("input");
+    dualChk.type = "checkbox";
+    dualChk.checked = Boolean(item.dualVoice);
+    dualChk.addEventListener("change", () => { item.dualVoice = dualChk.checked; });
+    dualLbl.append(dualChk, document.createTextNode("F+M"));
+
+    controls.append(fileInput, uploadBtn, vSel, dualLbl);
+
+    if (item.srtContent) {
+      const clrBtn = document.createElement("button");
+      clrBtn.type = "button";
+      clrBtn.className = "btn-ghost btn-sm";
+      clrBtn.textContent = "✕";
+      clrBtn.title = `Remove ${lang.name} SRT`;
+      clrBtn.addEventListener("click", () => {
+        item.fileName = "";
+        item.srtContent = "";
+        renderBatchRows();
+      });
+      controls.appendChild(clrBtn);
+    }
+
+    row.append(top, controls);
+
+    if (prog) {
+      const track = document.createElement("div");
+      track.className = "batch-progress-track";
+      const fill = document.createElement("div");
+      fill.className = "batch-progress-fill";
+      fill.style.width = `${prog.progress_pct || 0}%`;
+      track.appendChild(fill);
+
+      const stRow = document.createElement("div");
+      stRow.className = "batch-row-status";
+      const stTxt = document.createElement("span");
+      stTxt.className = "mono";
+      stTxt.textContent =
+        prog.status === "done"
+          ? `DONE · ${prog.completed_chunks}/${prog.total_chunks} · ${fmtMs(prog.elapsed_ms)}`
+          : prog.status === "error"
+          ? `ERROR: ${prog.error || "failed"}`
+          : `${prog.status.toUpperCase()} · ${prog.completed_chunks}/${prog.total_chunks} (${prog.progress_pct}%)`;
+      stRow.appendChild(stTxt);
+
+      if (prog.status === "done" && prog.batch_id) {
+        const dls = document.createElement("span");
+        dls.className = "batch-dl-links";
+        for (const vid of prog.output_voices || []) {
+          const vm = getVoiceMeta(vid);
+          const a = document.createElement("a");
+          a.href = `/api/batch-jobs/${prog.batch_id}/item/${prog.item_id}/audio?voice=${encodeURIComponent(vid)}`;
+          a.textContent = `${vm.gender[0]} MP3`;
+          dls.appendChild(a);
+        }
+        if (prog.has_synced_srt) {
+          const a = document.createElement("a");
+          a.href = `/api/batch-jobs/${prog.batch_id}/item/${prog.item_id}/synced-srt`;
+          a.textContent = "SRT";
+          dls.appendChild(a);
+        }
+        stRow.appendChild(dls);
+      }
+      row.append(track, stRow);
+    }
+
+    el.batchLangList.appendChild(row);
+  }
+  updateBatchSummary();
+}
+
+async function handleBulkSrtFiles(files) {
+  let matched = 0;
+  let unmatched = [];
+  for (const f of files) {
+    const loc = guessLocaleFromFilename(f.name);
+    if (loc && state.batchItems[loc]) {
+      state.batchItems[loc].fileName = f.name;
+      state.batchItems[loc].srtContent = await f.text();
+      matched += 1;
+    } else {
+      unmatched.push(f.name);
+    }
+  }
+  renderBatchRows();
+  if (matched) toast(`Auto-matched ${matched} language SRT file(s)!`);
+  if (unmatched.length) {
+    toast(`Couldn't auto-detect language for: ${unmatched.join(", ")}. Upload in its row.`, 4500);
+  }
+}
+
+el.batchBulkBtn.addEventListener("click", () => el.batchBulkInput.click());
+el.batchBulkInput.addEventListener("change", (e) => {
+  if (e.target.files?.length) handleBulkSrtFiles(Array.from(e.target.files));
+  e.target.value = "";
+});
+
+["dragenter", "dragover"].forEach((evt) => {
+  el.batchBulkDropzone.addEventListener(evt, (e) => {
+    e.preventDefault();
+    el.batchBulkDropzone.classList.add("dragover");
+  });
+});
+["dragleave", "drop"].forEach((evt) => {
+  el.batchBulkDropzone.addEventListener(evt, (e) => {
+    e.preventDefault();
+    el.batchBulkDropzone.classList.remove("dragover");
+  });
+});
+el.batchBulkDropzone.addEventListener("drop", (e) => {
+  if (e.dataTransfer?.files?.length) handleBulkSrtFiles(Array.from(e.dataTransfer.files));
+});
+
+el.batchClearAllBtn.addEventListener("click", () => {
+  if (state.batchEventSource) {
+    state.batchEventSource.close();
+    state.batchEventSource = null;
+  }
+  for (const loc of Object.keys(state.batchItems)) {
+    state.batchItems[loc].fileName = "";
+    state.batchItems[loc].srtContent = "";
+  }
+  el.batchDownloadZipBtn.classList.add("hidden");
+  renderBatchRows();
+  toast("Cleared all batch SRT files.");
+});
+
+el.batchRunBtn.addEventListener("click", async () => {
+  const activeItems = Object.values(state.batchItems).filter((it) => it && it.srtContent);
+  if (!activeItems.length) return;
+  if (state.batchEventSource) {
+    state.batchEventSource.close();
+    state.batchEventSource = null;
+  }
+
+  el.batchRunBtn.disabled = true;
+  el.batchSpinner.classList.remove("hidden");
+  el.batchRunBtnText.textContent = "Generating Batch…";
+  el.batchDownloadZipBtn.classList.add("hidden");
+
+  try {
+    const payload = {
+      items: activeItems.map((it) => ({
+        locale: it.locale,
+        title: it.fileName || it.locale,
+        voice: it.voice,
+        dual_voice: Boolean(it.dualVoice),
+        srt_content: it.srtContent,
+      })),
+      mode: state.mode,
+      rate_percent: Number(el.rateSlider.value),
+      pitch_hz: Number(el.pitchSlider.value),
+      volume_percent: Number(el.volumeSlider.value),
+      global_concurrency: Number(el.batchConcurrencySelect.value),
+      normalize_zwnj: el.normalizeZwnjToggle.checked,
+      auto_fit_tempo: el.autoFitToggle.checked,
+      strict_slot: el.strictSlotToggle.checked,
+      max_tempo: Number(el.maxTempoSlider.value),
+      video_id: state.videoAsset?.video_id || null,
+      scale_srt_to_target: el.scaleSrtToggle.checked,
+      mux_video: el.muxVideoToggle.checked && Boolean(state.videoAsset),
+      bg_audio_volume: Number(el.bgAudioSlider.value) / 100.0,
+    };
+
+    const res = await fetch("/api/batch-jobs", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const batch = await res.json();
+    if (!res.ok) throw new Error(batch.detail || "Batch start failed");
+
+    const es = new EventSource(`/api/batch-jobs/${batch.batch_id}/events`);
+    state.batchEventSource = es;
+
+    const applyBatchSnap = (snap) => {
+      const pMap = new Map();
+      for (const it of snap.items || []) {
+        pMap.set(it.locale, { ...it, batch_id: snap.batch_id });
+      }
+      renderBatchRows(pMap);
+      el.batchRunBtnText.textContent =
+        snap.status === "done"
+          ? "Generate All Selected Languages"
+          : `Generating… ${snap.progress_pct}% (${snap.done_items}/${snap.total_items})`;
+    };
+
+    es.addEventListener("progress", (evt) => applyBatchSnap(JSON.parse(evt.data)));
+    es.addEventListener("done", (evt) => {
+      const snap = JSON.parse(evt.data);
+      es.close();
+      state.batchEventSource = null;
+      el.batchSpinner.classList.add("hidden");
+      el.batchRunBtn.disabled = false;
+      el.batchDownloadZipBtn.href = `/api/batch-jobs/${snap.batch_id}/bundle`;
+      el.batchDownloadZipBtn.classList.remove("hidden");
+      applyBatchSnap(snap);
+      refreshHealth();
+      toast(`Batch ready! ${snap.done_items}/${snap.total_items} languages in ${fmtMs(snap.elapsed_ms)}.`);
+    });
+    es.addEventListener("error", () => {
+      es.close();
+      state.batchEventSource = null;
+      el.batchSpinner.classList.add("hidden");
+      el.batchRunBtnText.textContent = "Generate All Selected Languages";
+      updateBatchSummary();
+      toast("Batch stream ended with an error.");
+    });
+  } catch (err) {
+    el.batchSpinner.classList.add("hidden");
+    el.batchRunBtnText.textContent = "Generate All Selected Languages";
+    updateBatchSummary();
+    toast(`Batch error: ${err.message}`, 4500);
   }
 });
 

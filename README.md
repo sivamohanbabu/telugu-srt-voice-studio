@@ -35,6 +35,8 @@ Compared to a sequential Colab notebook loop (`await asyncio.sleep(1)` per chunk
 - **Sample-Accurate Slot Fitting & Audit**: `atempo` tempo fitting (strict or gap-aware) + exact silence padding/trimming locked to `target_duration_ms`, plus a live **Exact Sync Audit** banner (`Target`, `Output Audio`, `Δ ms`, fitted cues)
 - **Instant MP4 Video Muxing**: stream-copy (`-c:v copy`) the synced Telugu voiceover directly into the uploaded video with optional ducked original background audio (`0%–50%`)
 - **Synced Video Preview Player**: live muted video preview synced with Telugu playback, live overlaid captions, and instant Male/Female A/B switching
+- **Multi-Language Batch Studio (Parallel)**: upload separate `.srt` files for any or all **10 Indian languages** at once (smart bulk filename auto-matching for `*_te.srt`, `*_hi.srt`, `*_ta.srt`, etc.), choose Female/Male or **F+M** per language, synthesize through one shared global worker pool (`6×` / `10×` / `14×`), track live per-language SSE progress, and download all MP3s + synced SRTs + optional muxed MP4s in one organized **ZIP**
+- **Embed Audio into Video**: standalone lossless `-c:v copy` muxer to combine any video with any new audio file
 - **Clean Exports**: download MP3, **Synced SRT**, **Muxed MP4**, or full **Bundle ZIP**
 
 ## System Architecture

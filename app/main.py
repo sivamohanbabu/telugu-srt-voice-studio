@@ -209,7 +209,99 @@ class JobState:
                 self.subscribers.remove(q)
 
 
+class BatchItemState:
+    def __init__(self, item_id: str, locale: str, lang_name: str, title: str, voice_ids: List[str], total_chunks: int) -> None:
+        self.item_id = item_id
+        self.locale = locale
+        self.lang_name = lang_name
+        self.title = title
+        self.voice_ids = voice_ids
+        self.total_chunks = total_chunks
+        self.completed_chunks = 0
+        self.cache_hits = 0
+        self.status: Literal["queued", "running", "merging", "muxing", "done", "error"] = "queued"
+        self.started_at: Optional[float] = None
+        self.finished_ms: Optional[float] = None
+        self.output_files: Dict[str, Path] = {}
+        self.muxed_videos: Dict[str, Path] = {}
+        self.synced_srt_path: Optional[Path] = None
+        self.error: Optional[str] = None
+
+    def snapshot(self) -> dict:
+        pct = round((self.completed_chunks / self.total_chunks) * 100, 1) if self.total_chunks else 0.0
+        elapsed = (
+            self.finished_ms
+            if self.finished_ms is not None
+            else ((time.perf_counter() - self.started_at) * 1000.0 if self.started_at else 0.0)
+        )
+        return {
+            "item_id": self.item_id,
+            "locale": self.locale,
+            "lang_name": self.lang_name,
+            "title": self.title,
+            "voice_ids": self.voice_ids,
+            "status": self.status,
+            "total_chunks": self.total_chunks,
+            "completed_chunks": self.completed_chunks,
+            "progress_pct": pct,
+            "cache_hits": self.cache_hits,
+            "elapsed_ms": round(elapsed, 1),
+            "output_voices": list(self.output_files.keys()),
+            "muxed_voices": list(self.muxed_videos.keys()),
+            "has_synced_srt": bool(self.synced_srt_path and self.synced_srt_path.exists()),
+            "error": self.error,
+        }
+
+
+class BatchJobState:
+    def __init__(self, batch_id: str, items: List[BatchItemState]) -> None:
+        self.batch_id = batch_id
+        self.items: Dict[str, BatchItemState] = {it.item_id: it for it in items}
+        self.order: List[str] = [it.item_id for it in items]
+        self.status: Literal["queued", "running", "done", "error"] = "queued"
+        self.started_at = time.perf_counter()
+        self.finished_ms: Optional[float] = None
+        self.subscribers: List[asyncio.Queue] = []
+
+    def snapshot(self) -> dict:
+        total_chunks = sum(it.total_chunks for it in self.items.values())
+        done_chunks = sum(it.completed_chunks for it in self.items.values())
+        cache_hits = sum(it.cache_hits for it in self.items.values())
+        pct = round((done_chunks / total_chunks) * 100, 1) if total_chunks else 0.0
+        elapsed = (
+            self.finished_ms
+            if self.finished_ms is not None
+            else (time.perf_counter() - self.started_at) * 1000.0
+        )
+        return {
+            "batch_id": self.batch_id,
+            "status": self.status,
+            "total_items": len(self.order),
+            "done_items": sum(1 for it in self.items.values() if it.status == "done"),
+            "error_items": sum(1 for it in self.items.values() if it.status == "error"),
+            "total_chunks": total_chunks,
+            "completed_chunks": done_chunks,
+            "progress_pct": pct,
+            "cache_hits": cache_hits,
+            "elapsed_ms": round(elapsed, 1),
+            "items": [self.items[iid].snapshot() for iid in self.order],
+        }
+
+    def publish(self, event: str, payload: dict) -> None:
+        msg = f"event: {event}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
+        dead: List[asyncio.Queue] = []
+        for q in self.subscribers:
+            try:
+                q.put_nowait(msg)
+            except asyncio.QueueFull:
+                dead.append(q)
+        for q in dead:
+            if q in self.subscribers:
+                self.subscribers.remove(q)
+
+
 JOBS: Dict[str, JobState] = {}
+BATCH_JOBS: Dict[str, BatchJobState] = {}
 
 
 # ---------- Request Models ----------
@@ -254,6 +346,32 @@ class SynthesizeRequest(BaseModel):
     target_duration_ms: Optional[int] = Field(default=None, ge=500)
     scale_srt_to_target: bool = False
     mux_video: bool = True
+    bg_audio_volume: float = Field(default=0.0, ge=0.0, le=1.0)
+
+
+class BatchItemRequest(BaseModel):
+    locale: str
+    title: str = "subtitle"
+    voice: str
+    dual_voice: bool = False
+    srt_content: str
+
+
+class BatchSynthesizeRequest(BaseModel):
+    items: List[BatchItemRequest]
+    mode: Literal["continuous", "timeline"] = "continuous"
+    rate_percent: int = Field(default=0, ge=-50, le=80)
+    pitch_hz: int = Field(default=0, ge=-40, le=40)
+    volume_percent: int = Field(default=0, ge=-40, le=40)
+    global_concurrency: int = Field(default=10, ge=1, le=16)
+    max_chars_per_chunk: int = Field(default=850, ge=250, le=2000)
+    normalize_zwnj: bool = True
+    auto_fit_tempo: bool = True
+    strict_slot: bool = False
+    max_tempo: float = Field(default=1.32, ge=1.05, le=2.5)
+    video_id: Optional[str] = None
+    scale_srt_to_target: bool = False
+    mux_video: bool = False
     bg_audio_volume: float = Field(default=0.0, ge=0.0, le=1.0)
 
 
@@ -1055,6 +1173,284 @@ async def download_job_bundle(job_id: str) -> FileResponse:
 async def clear_cache() -> JSONResponse:
     removed = engine.clear_cache()
     return JSONResponse({"removed_files": removed, "cache": engine.cache_stats()})
+
+
+# ---------- Parallel Multi-Language Batch Synthesis ----------
+
+@app.post("/api/batch-jobs")
+async def create_batch_job(req: BatchSynthesizeRequest) -> dict:
+    """Run multiple languages & SRT files simultaneously using one shared async worker pool."""
+    if not req.items:
+        raise HTTPException(status_code=400, detail="Add at least one language SRT item to batch generate.")
+
+    video_asset = VIDEOS.get(req.video_id) if req.video_id else None
+    locked_target_ms = (video_asset.info.get("duration_ms") or None) if video_asset else None
+    lang_lookup = {l["locale"]: l["name"] for l in INDIAN_LANGUAGES}
+
+    prepared: List[tuple[BatchItemState, List[Cue], Dict[str, List[TextChunk]]]] = []
+    for raw_item in req.items:
+        cues, _ = parse_srt_summary(raw_item.srt_content, normalize_zwnj=req.normalize_zwnj)
+        if not cues:
+            raise HTTPException(
+                status_code=400,
+                detail=f"No valid subtitle cues found in SRT for {raw_item.locale} ({raw_item.title}).",
+            )
+        if req.scale_srt_to_target and locked_target_ms:
+            cues = scale_cues_to_duration(cues, locked_target_ms, preserve_lead_in=True)
+
+        primary_voice = raw_item.voice if raw_item.voice in VOICE_IDS else INDIAN_VOICES[0]["id"]
+        target_voices = get_dual_voice_pair(primary_voice) if raw_item.dual_voice else [primary_voice]
+        plans: Dict[str, List[TextChunk]] = {}
+        total_chunks = 0
+        for vid in target_voices:
+            plan_cues = [Cue(c.index, c.start_ms, c.end_ms, c.text, vid) for c in cues]
+            chs = _make_chunks(plan_cues, vid, req.mode, req.max_chars_per_chunk)
+            plans[vid] = chs
+            total_chunks += len(chs)
+
+        item_id = uuid.uuid4().hex[:10]
+        vmeta = get_voice_meta(primary_voice)
+        locale = raw_item.locale if raw_item.locale in lang_lookup else vmeta["locale"]
+        st = BatchItemState(
+            item_id=item_id,
+            locale=locale,
+            lang_name=lang_lookup.get(locale, locale),
+            title=_safe_filename(raw_item.title),
+            voice_ids=target_voices,
+            total_chunks=total_chunks,
+        )
+        prepared.append((st, cues, plans))
+
+    batch_id = uuid.uuid4().hex[:12]
+    batch = BatchJobState(batch_id=batch_id, items=[p[0] for p in prepared])
+    BATCH_JOBS[batch_id] = batch
+
+    # ONE shared semaphore across ALL languages maximizes speed without hitting edge-tts throttles
+    global_sem = asyncio.Semaphore(max(1, min(16, req.global_concurrency)))
+
+    async def run_item(st: BatchItemState, cues: List[Cue], plans: Dict[str, List[TextChunk]]) -> None:
+        st.started_at = time.perf_counter()
+        st.status = "running"
+        batch.publish("progress", batch.snapshot())
+        try:
+            for vid, chunks in plans.items():
+                chunk_text_map = {ch.chunk_index: ch.text for ch in chunks}
+                chunk_idx_map = {
+                    ch.chunk_index: (ch.cue_indices[0] if ch.cue_indices else ch.chunk_index + 1)
+                    for ch in chunks
+                }
+                results = []
+
+                async def synth_one(ch: TextChunk):
+                    async with global_sem:
+                        path, hit, lat_ms, sz = await engine.synthesize_to_file(
+                            ch.text,
+                            vid,
+                            rate_percent=req.rate_percent,
+                            pitch_hz=req.pitch_hz,
+                            volume_percent=req.volume_percent,
+                        )
+                        st.completed_chunks += 1
+                        if hit:
+                            st.cache_hits += 1
+                        batch.publish("progress", batch.snapshot())
+                        return {
+                            "chunk_index": ch.chunk_index,
+                            "start_ms": ch.start_ms,
+                            "end_ms": ch.end_ms,
+                            "path": path,
+                            "voice": vid,
+                        }
+
+                results = await asyncio.gather(*(synth_one(ch) for ch in chunks))
+                results.sort(key=lambda r: r["chunk_index"])
+
+                st.status = "merging"
+                batch.publish("progress", batch.snapshot())
+
+                vmeta = get_voice_meta(vid)
+                vtag = f"{st.locale}_{vmeta['gender'].lower()}_{vmeta['name'].replace(' ', '_')}"
+                out_path = OUTPUT_DIR / f"batch_{batch_id}_{st.item_id}_{vtag}.mp3"
+
+                if req.mode == "timeline":
+                    segs = [
+                        {
+                            "index": chunk_idx_map.get(r["chunk_index"], r["chunk_index"] + 1),
+                            "start_ms": r["start_ms"],
+                            "end_ms": r["end_ms"],
+                            "path": r["path"],
+                            "text": chunk_text_map.get(r["chunk_index"], ""),
+                            "voice": r["voice"],
+                        }
+                        for r in results
+                    ]
+                    _, report = await build_timeline_mp3(
+                        segs,
+                        out_path,
+                        auto_fit_tempo=req.auto_fit_tempo,
+                        strict_slot=req.strict_slot,
+                        max_tempo=req.max_tempo,
+                        target_duration_ms=locked_target_ms,
+                    )
+                else:
+                    if locked_target_ms:
+                        raw_out = OUTPUT_DIR / f"batch_{batch_id}_{st.item_id}_{vtag}_raw.mp3"
+                        await asyncio.to_thread(concat_mp3_fast, [r["path"] for r in results], raw_out)
+                        _, report = await fit_mp3_to_duration(
+                            raw_out, out_path, locked_target_ms, max_tempo=req.max_tempo
+                        )
+                        raw_out.unlink(missing_ok=True)
+                    else:
+                        await asyncio.to_thread(concat_mp3_fast, [r["path"] for r in results], out_path)
+                        report = {}
+
+                st.output_files[vid] = out_path
+
+                # Write matching synced SRT for first voice of each language
+                if vid == st.voice_ids[0]:
+                    srt_out = OUTPUT_DIR / f"batch_{batch_id}_{st.item_id}_{st.locale}_synced.srt"
+                    if report.get("synced_cues"):
+                        s_cues = [
+                            Cue(sc["index"], sc["start_ms"], sc["end_ms"], sc["text"], sc.get("voice"))
+                            for sc in report["synced_cues"]
+                        ]
+                    elif report.get("output_duration_ms"):
+                        s_cues = scale_cues_to_duration(cues, report["output_duration_ms"], preserve_lead_in=True)
+                    else:
+                        s_cues = cues
+                    srt_out.write_text(serialize_srt(s_cues), encoding="utf-8")
+                    st.synced_srt_path = srt_out
+
+                if req.mux_video and video_asset and video_asset.path.exists():
+                    st.status = "muxing"
+                    batch.publish("progress", batch.snapshot())
+                    mp4_out = OUTPUT_DIR / f"batch_{batch_id}_{st.item_id}_{vtag}_synced.mp4"
+                    await mux_video_with_audio(
+                        video_asset.path,
+                        out_path,
+                        mp4_out,
+                        bg_volume=req.bg_audio_volume,
+                        target_duration_ms=locked_target_ms,
+                    )
+                    st.muxed_videos[vid] = mp4_out
+
+            st.finished_ms = (time.perf_counter() - st.started_at) * 1000.0
+            st.status = "done"
+            batch.publish("progress", batch.snapshot())
+        except Exception as exc:
+            st.error = str(exc)
+            st.finished_ms = (time.perf_counter() - st.started_at) * 1000.0
+            st.status = "error"
+            batch.publish("progress", batch.snapshot())
+
+    async def batch_runner() -> None:
+        batch.status = "running"
+        batch.publish("progress", batch.snapshot())
+        await asyncio.gather(*(run_item(st, cues, plans) for st, cues, plans in prepared))
+        batch.finished_ms = (time.perf_counter() - batch.started_at) * 1000.0
+        any_ok = any(it.status == "done" for it in batch.items.values())
+        batch.status = "done" if any_ok else "error"
+        batch.publish("done" if any_ok else "error", batch.snapshot())
+
+    asyncio.create_task(batch_runner())
+    return batch.snapshot()
+
+
+@app.get("/api/batch-jobs/{batch_id}")
+async def get_batch_job(batch_id: str) -> dict:
+    batch = BATCH_JOBS.get(batch_id)
+    if not batch:
+        raise HTTPException(status_code=404, detail="Batch job not found.")
+    return batch.snapshot()
+
+
+@app.get("/api/batch-jobs/{batch_id}/events")
+async def stream_batch_events(batch_id: str) -> StreamingResponse:
+    batch = BATCH_JOBS.get(batch_id)
+    if not batch:
+        raise HTTPException(status_code=404, detail="Batch job not found.")
+    queue: asyncio.Queue = asyncio.Queue(maxsize=256)
+    batch.subscribers.append(queue)
+
+    async def event_gen():
+        snap = batch.snapshot()
+        init_ev = "done" if snap["status"] == "done" else ("error" if snap["status"] == "error" else "progress")
+        yield f"event: {init_ev}\ndata: {json.dumps(snap, ensure_ascii=False)}\n\n"
+        if snap["status"] in ("done", "error"):
+            return
+        try:
+            while True:
+                try:
+                    msg = await asyncio.wait_for(queue.get(), timeout=15.0)
+                    yield msg
+                    if msg.startswith("event: done") or msg.startswith("event: error"):
+                        break
+                except asyncio.TimeoutError:
+                    yield ": ping\n\n"
+        finally:
+            if queue in batch.subscribers:
+                batch.subscribers.remove(queue)
+
+    return StreamingResponse(
+        event_gen(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "Connection": "keep-alive", "X-Accel-Buffering": "no"},
+    )
+
+
+@app.get("/api/batch-jobs/{batch_id}/item/{item_id}/audio")
+async def get_batch_item_audio(
+    batch_id: str,
+    item_id: str,
+    voice: Optional[str] = Query(default=None),
+) -> FileResponse:
+    batch = BATCH_JOBS.get(batch_id)
+    if not batch or item_id not in batch.items:
+        raise HTTPException(status_code=404, detail="Batch item not found.")
+    st = batch.items[item_id]
+    vid = voice if (voice and voice in st.output_files) else (st.voice_ids[0] if st.voice_ids else "")
+    p = st.output_files.get(vid)
+    if not p or not p.exists():
+        raise HTTPException(status_code=404, detail="Audio not ready yet.")
+    vm = get_voice_meta(vid)
+    fname = f"{st.locale}_{st.title}_{vm['gender'].lower()}_{vm['name'].replace(' ', '_')}.mp3"
+    return FileResponse(p, media_type="audio/mpeg", filename=fname, headers={"Content-Disposition": f'attachment; filename="{fname}"'})
+
+
+@app.get("/api/batch-jobs/{batch_id}/item/{item_id}/synced-srt")
+async def get_batch_item_srt(batch_id: str, item_id: str) -> FileResponse:
+    batch = BATCH_JOBS.get(batch_id)
+    if not batch or item_id not in batch.items:
+        raise HTTPException(status_code=404, detail="Batch item not found.")
+    st = batch.items[item_id]
+    if not st.synced_srt_path or not st.synced_srt_path.exists():
+        raise HTTPException(status_code=404, detail="Synced SRT not ready yet.")
+    fname = f"{st.locale}_{st.title}_synced.srt"
+    return FileResponse(st.synced_srt_path, media_type="text/plain; charset=utf-8", filename=fname, headers={"Content-Disposition": f'attachment; filename="{fname}"'})
+
+
+@app.get("/api/batch-jobs/{batch_id}/bundle")
+async def download_batch_bundle(batch_id: str) -> FileResponse:
+    batch = BATCH_JOBS.get(batch_id)
+    if not batch:
+        raise HTTPException(status_code=404, detail="Batch job not found.")
+    zip_path = OUTPUT_DIR / f"batch_{batch_id}_all_languages.zip"
+    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_STORED) as zf:
+        for iid in batch.order:
+            st = batch.items[iid]
+            for vid, p in st.output_files.items():
+                if p.exists():
+                    vm = get_voice_meta(vid)
+                    arc = f"{st.locale}/{st.title}_{vm['gender'].lower()}_{vm['name'].replace(' ', '_')}.mp3"
+                    zf.write(p, arcname=arc)
+            for vid, vp in st.muxed_videos.items():
+                if vp.exists():
+                    vm = get_voice_meta(vid)
+                    arc = f"{st.locale}/{st.title}_{vm['gender'].lower()}_{vm['name'].replace(' ', '_')}_synced.mp4"
+                    zf.write(vp, arcname=arc)
+            if st.synced_srt_path and st.synced_srt_path.exists():
+                zf.write(st.synced_srt_path, arcname=f"{st.locale}/{st.title}_synced.srt")
+    return FileResponse(zip_path, media_type="application/zip", filename=f"swarasrt_batch_{batch_id}.zip")
 
 
 @app.middleware("http")

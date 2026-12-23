@@ -377,3 +377,72 @@ def test_embed_audio_into_video(tmp_path: Path):
     assert r2.status_code == 200
     assert r2.json()["tempo_used"] < 0.75
 
+
+def test_multi_language_batch_job(tmp_path: Path):
+    import io
+    import time
+    import zipfile
+    import app.main as main_mod
+
+    fake_mp3 = tmp_path / "fake.mp3"
+    # Valid minimal MPEG-1 Layer III silence frame repeated
+    fake_mp3.write_bytes(b"\xff\xfb\x50\x00" + b"\x00" * 2044)
+
+    orig_fn = main_mod.engine.synthesize_to_file
+
+    async def fake_synth(text, voice, **kwargs):
+        return fake_mp3, True, 1.0, fake_mp3.stat().st_size
+
+    main_mod.engine.synthesize_to_file = fake_synth
+    try:
+        with TestClient(app) as client:
+            srt_te = "1\n00:00:00,000 --> 00:00:02,000\nనమస్కారం!\n"
+            srt_hi = "1\n00:00:00,000 --> 00:00:02,000\nनमस्ते!\n"
+            srt_ta = "1\n00:00:00,000 --> 00:00:02,000\nவணக்கம்!\n"
+
+            r = client.post(
+                "/api/batch-jobs",
+                json={
+                    "items": [
+                        {"locale": "te-IN", "title": "lesson_te.srt", "voice": "te-IN-ShrutiNeural", "dual_voice": False, "srt_content": srt_te},
+                        {"locale": "hi-IN", "title": "lesson_hi.srt", "voice": "hi-IN-SwaraNeural", "dual_voice": True, "srt_content": srt_hi},
+                        {"locale": "ta-IN", "title": "lesson_ta.srt", "voice": "ta-IN-PallaviNeural", "dual_voice": False, "srt_content": srt_ta},
+                    ],
+                    "mode": "continuous",
+                    "global_concurrency": 6,
+                },
+            )
+            assert r.status_code == 200
+            batch_id = r.json()["batch_id"]
+
+            snap = None
+            for _ in range(40):
+                snap = client.get(f"/api/batch-jobs/{batch_id}").json()
+                if snap["status"] in ("done", "error"):
+                    break
+                time.sleep(0.05)
+
+            assert snap["status"] == "done", f"Unexpected snap: {snap}"
+            assert snap["done_items"] == 3
+            assert snap["error_items"] == 0
+
+            hi_item = next(it for it in snap["items"] if it["locale"] == "hi-IN")
+            assert set(hi_item["output_voices"]) == {"hi-IN-SwaraNeural", "hi-IN-MadhurNeural"}
+
+            ra = client.get(f"/api/batch-jobs/{batch_id}/item/{hi_item['item_id']}/audio?voice=hi-IN-SwaraNeural")
+            assert ra.status_code == 200
+            rs = client.get(f"/api/batch-jobs/{batch_id}/item/{hi_item['item_id']}/synced-srt")
+            assert rs.status_code == 200 and "नमस्ते" in rs.text
+
+            rz = client.get(f"/api/batch-jobs/{batch_id}/bundle")
+            assert rz.status_code == 200
+            with zipfile.ZipFile(io.BytesIO(rz.content)) as zf:
+                names = zf.namelist()
+            assert any(n.startswith("te-IN/") and n.endswith(".mp3") for n in names)
+            assert any(n.startswith("hi-IN/") and "Swara" in n for n in names)
+            assert any(n.startswith("hi-IN/") and "Madhur" in n for n in names)
+            assert any(n.startswith("ta-IN/") and n.endswith(".mp3") for n in names)
+            assert sum(1 for n in names if n.endswith("_synced.srt")) == 3
+    finally:
+        main_mod.engine.synthesize_to_file = orig_fn
+
