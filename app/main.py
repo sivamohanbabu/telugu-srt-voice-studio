@@ -1386,7 +1386,21 @@ async def api_translate_srt(req: TranslateSrtRequest) -> dict:
     """Translate a single SRT file into multiple Indian language SRT files preserving exact timestamps."""
     cues, summary = parse_srt_summary(req.srt_content, normalize_zwnj=req.normalize_zwnj)
     if not cues:
-        raise HTTPException(status_code=400, detail="No valid subtitle cues found in the source SRT.")
+        # Also accept plain text lines (auto-assign sequential timestamps)
+        lines = [
+            clean_subtitle_text(ln, normalize_zwnj=req.normalize_zwnj)
+            for ln in req.srt_content.splitlines()
+            if ln.strip()
+        ]
+        if not lines:
+            raise HTTPException(status_code=400, detail="No valid subtitle cues or text found in the source input.")
+        cursor = 0
+        cues = []
+        for idx, line in enumerate(lines, start=1):
+            est_ms = max(2500, min(12000, len(line) * 75))
+            cues.append(Cue(index=idx, start_ms=cursor, end_ms=cursor + est_ms, text=line))
+            cursor += est_ms + 300
+        summary = summarize_cues(cues)
 
     # Align translated SRTs automatically to exact uploaded video length when present
     video_asset = VIDEOS.get(req.video_id) if req.video_id else None

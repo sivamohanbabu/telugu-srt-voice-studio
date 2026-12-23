@@ -32,6 +32,7 @@ const state = {
   transSrtContent: "",
   transSelectedLocales: new Set(["te-IN", "hi-IN", "ta-IN", "kn-IN"]),
   lastTranslatedItems: [],
+  pasteTarget: "studio",
 };
 
 // Elements
@@ -142,6 +143,7 @@ const el = {
   cueList: document.getElementById("cueList"),
 
   pasteModal: document.getElementById("pasteModal"),
+  pasteModalTitle: document.getElementById("pasteModalTitle"),
   pasteTextarea: document.getElementById("pasteTextarea"),
   pasteCloseBtn: document.getElementById("pasteCloseBtn"),
   pasteCancelBtn: document.getElementById("pasteCancelBtn"),
@@ -184,6 +186,7 @@ const el = {
   transFileInput: document.getElementById("transFileInput"),
   transFileName: document.getElementById("transFileName"),
   transChooseBtn: document.getElementById("transChooseBtn"),
+  transPasteBtn: document.getElementById("transPasteBtn"),
   transUseLoadedBtn: document.getElementById("transUseLoadedBtn"),
   transSourceSelect: document.getElementById("transSourceSelect"),
   transTermsInput: document.getElementById("transTermsInput"),
@@ -723,16 +726,33 @@ el.loadDemoBtn.addEventListener("click", async () => {
   }
 });
 
-// Paste Modal
+// Paste Modal (shared cleanly between main studio & SRT Translator)
 function closePasteModal() {
   el.pasteModal.classList.add("hidden");
 }
-el.pasteOpenBtn.addEventListener("click", () => el.pasteModal.classList.remove("hidden"));
+el.pasteOpenBtn.addEventListener("click", () => {
+  state.pasteTarget = "studio";
+  if (el.pasteModalTitle) el.pasteModalTitle.textContent = "Paste SRT or Text Script";
+  el.pasteModal.classList.remove("hidden");
+});
 el.pasteCloseBtn.addEventListener("click", closePasteModal);
 el.pasteCancelBtn.addEventListener("click", closePasteModal);
 el.pasteApplyBtn.addEventListener("click", async () => {
   const content = el.pasteTextarea.value.trim();
-  if (!content) return toast("Please paste SRT or Telugu text first.");
+  if (!content) return toast("Please paste SRT or script text first.");
+
+  if (state.pasteTarget === "translator") {
+    state.transFileName = "pasted_script.srt";
+    state.transSrtContent = content;
+    const isSrt = content.includes("-->");
+    el.transFileName.textContent = isSrt ? "pasted_script.srt (SRT)" : "pasted_script.srt (plain text)";
+    el.transFileName.classList.add("has-file");
+    updateTranslateBtn();
+    closePasteModal();
+    toast("Pasted script loaded into SRT Translator!");
+    return;
+  }
+
   try {
     const res = await fetch("/api/parse-text", {
       method: "POST",
@@ -1840,6 +1860,13 @@ function serializeCuesClient(cues) {
 }
 
 el.transChooseBtn.addEventListener("click", () => el.transFileInput.click());
+el.transPasteBtn.addEventListener("click", () => {
+  state.pasteTarget = "translator";
+  if (el.pasteModalTitle) el.pasteModalTitle.textContent = "Paste SRT or Script to Translate";
+  el.pasteTextarea.value = state.transSrtContent || "";
+  el.pasteModal.classList.remove("hidden");
+  el.pasteTextarea.focus();
+});
 el.transFileInput.addEventListener("change", async (e) => {
   const f = e.target.files?.[0];
   if (!f) return;

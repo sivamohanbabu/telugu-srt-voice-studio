@@ -446,6 +446,7 @@
               <div class="embed-file-row">
                 <span class="embed-file-name" id="transFileName">No source SRT selected</span>
                 <button class="btn-secondary btn-sm" id="transChooseBtn" type="button">Choose SRT</button>
+                <button class="btn-secondary btn-sm" id="transPasteBtn" type="button">Paste Script</button>
                 <button class="btn-ghost btn-sm" id="transUseLoadedBtn" type="button" title="Use the SRT currently loaded at the top of the studio">Use Loaded SRT</button>
               </div>
             </div>
@@ -644,13 +645,13 @@
     <div class="modal-backdrop hidden" id="pasteModal">
       <div class="modal">
         <div class="modal-head">
-          <h3>Paste SRT or Telugu Text</h3>
+          <h3 id="pasteModalTitle">Paste SRT or Text Script</h3>
           <button class="btn-ghost btn-sm" id="pasteCloseBtn" type="button">✕</button>
         </div>
         <textarea
           id="pasteTextarea"
           class="paste-textarea"
-          placeholder="Paste raw .srt subtitle content OR plain Telugu lines (one sentence per line)..."
+          placeholder="Paste raw .srt subtitle content OR plain sentences (one sentence per line)..."
         ></textarea>
         <div class="modal-foot">
           <button class="btn-ghost btn-sm" id="pasteCancelBtn" type="button">Cancel</button>
@@ -660,6 +661,6 @@
     </div>
   </div>
 
-  <script type="module" src="/static/app.js?v=2.3"></script>
+  <script type="module" src="/static/app.js?v=2.4"></script>
 </body>
 </html>
