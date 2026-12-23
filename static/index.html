@@ -278,22 +278,13 @@
                 Optional: Upload video for exact length sync &amp; MP4 mux
               </div>
               <div class="drop-sub" id="loadedVideoSub">
-                Auto-detects exact duration (ms), resolution &amp; fps · or enter a custom target length →
+                Auto-detects exact duration (ms), resolution &amp; fps for synced audio &amp; MP4 mux
               </div>
             </div>
           </div>
           <div class="video-sync-controls">
-            <div class="target-input-wrap" title="Exact target audio length (MM:SS.mmm or HH:MM:SS.mmm)">
-              <label for="targetDurationInput">Target</label>
-              <input
-                type="text"
-                id="targetDurationInput"
-                class="target-input mono"
-                placeholder="MM:SS.mmm"
-              />
-            </div>
             <button class="btn-secondary btn-sm" id="browseVideoBtn" type="button">Upload Video</button>
-            <button class="btn-accent-soft btn-sm" id="scaleSrtBtn" type="button" title="Proportionally scale loaded SRT cues to match target duration">
+            <button class="btn-accent-soft btn-sm" id="scaleSrtBtn" type="button" title="Proportionally scale loaded SRT cues to match uploaded video duration">
               Match SRT Length
             </button>
             <button class="btn-ghost btn-sm hidden" id="removeVideoBtn" type="button" title="Remove uploaded video">✕</button>

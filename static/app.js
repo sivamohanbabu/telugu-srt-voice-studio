@@ -56,7 +56,6 @@ const el = {
   videoFileInput: document.getElementById("videoFileInput"),
   loadedVideoTitle: document.getElementById("loadedVideoTitle"),
   loadedVideoSub: document.getElementById("loadedVideoSub"),
-  targetDurationInput: document.getElementById("targetDurationInput"),
   browseVideoBtn: document.getElementById("browseVideoBtn"),
   scaleSrtBtn: document.getElementById("scaleSrtBtn"),
   removeVideoBtn: document.getElementById("removeVideoBtn"),
@@ -341,9 +340,6 @@ function applyParsedScript(data) {
   el.loadedFileSub.textContent = `${data.summary.cue_count} cues · ${data.summary.total_words} words · ${data.summary.total_chars.toLocaleString()} chars`;
   el.kpiCues.textContent = data.summary.cue_count;
   el.kpiDuration.textContent = data.summary.duration_precise || data.summary.duration_formatted;
-  if (!state.videoAsset && !el.targetDurationInput.value.trim()) {
-    el.targetDurationInput.value = data.summary.duration_precise || "";
-  }
   el.generateBtn.disabled = state.cues.length === 0;
   el.exportSrtBtn.disabled = state.cues.length === 0;
   el.removeSrtBtn.classList.toggle("hidden", state.cues.length === 0);
@@ -362,10 +358,6 @@ el.removeSrtBtn.addEventListener("click", () => {
     "Supports UTF-8 & UTF-16 SRT · Instant parsing · Mixed Telugu + English preserved";
   el.kpiCues.textContent = "0";
   el.kpiDuration.textContent = "00:00";
-  if (!state.videoAsset) {
-    state.targetDurationMs = null;
-    el.targetDurationInput.value = "";
-  }
   el.generateBtn.disabled = true;
   el.exportSrtBtn.disabled = true;
   el.removeSrtBtn.classList.add("hidden");
@@ -390,7 +382,6 @@ async function uploadVideoFile(file) {
 
     state.videoAsset = data;
     state.targetDurationMs = data.duration_ms;
-    el.targetDurationInput.value = data.duration_formatted;
     el.loadedVideoTitle.textContent = `${data.filename}`;
     const resText = data.width && data.height ? ` · ${data.width}×${data.height}` : "";
     const fpsText = data.fps ? ` @ ${data.fps} fps` : "";
@@ -444,7 +435,7 @@ el.removeVideoBtn.addEventListener("click", async () => {
   state.targetDurationMs = null;
   el.loadedVideoTitle.textContent = "Optional: Upload video for exact length sync & MP4 mux";
   el.loadedVideoSub.textContent =
-    "Auto-detects exact duration (ms), resolution & fps · or enter a custom target length →";
+    "Auto-detects exact duration (ms), resolution & fps for synced audio & MP4 mux";
   el.removeVideoBtn.classList.add("hidden");
   el.bgAudioGroup.classList.add("hidden");
   el.videoPreview.removeAttribute("src");
@@ -453,19 +444,10 @@ el.removeVideoBtn.addEventListener("click", async () => {
   toast("Removed uploaded video.");
 });
 
-el.targetDurationInput.addEventListener("change", () => {
-  const parsed = parseDurationInput(el.targetDurationInput.value);
-  state.targetDurationMs = parsed;
-  if (parsed) {
-    el.targetDurationInput.value = fmtMsPrecise(parsed);
-  }
-});
-
 el.scaleSrtBtn.addEventListener("click", async () => {
   if (!state.cues.length) return toast("Load an SRT file first.");
-  const targetMs =
-    parseDurationInput(el.targetDurationInput.value) || state.videoAsset?.duration_ms || null;
-  if (!targetMs) return toast("Upload a video or enter a custom target duration (MM:SS.mmm).");
+  const targetMs = state.videoAsset?.duration_ms || null;
+  if (!targetMs) return toast("Upload a video first to match SRT length.");
   try {
     const res = await fetch("/api/scale-srt", {
       method: "POST",
@@ -486,10 +468,9 @@ el.scaleSrtBtn.addEventListener("click", async () => {
     if (!res.ok) throw new Error(data.detail || "Scale failed");
     state.cues = data.cues;
     state.targetDurationMs = data.target_duration_ms;
-    el.targetDurationInput.value = data.target_formatted;
     el.kpiDuration.textContent = data.summary.duration_precise || data.summary.duration_formatted;
     renderCues();
-    toast(`Scaled ${state.cues.length} cues to exact length ${data.target_formatted}!`);
+    toast(`Scaled ${state.cues.length} cues to match video length ${data.target_formatted}!`);
   } catch (err) {
     toast(`Scale error: ${err.message}`);
   }
@@ -812,8 +793,7 @@ el.generateBtn.addEventListener("click", async () => {
   setGeneratingUI(true);
   setStatusBadge("running", "Running");
 
-  const parsedTarget =
-    parseDurationInput(el.targetDurationInput.value) || state.videoAsset?.duration_ms || null;
+  const parsedTarget = state.videoAsset?.duration_ms || null;
 
   const payload = {
     title: state.filename,

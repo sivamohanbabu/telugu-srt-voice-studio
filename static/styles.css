@@ -686,33 +686,6 @@ input[type="range"] {
   flex-wrap: wrap;
 }
 
-.target-input-wrap {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  background: var(--bg);
-  border: 1px solid var(--border-strong);
-  border-radius: 8px;
-  padding: 4px 8px;
-}
-
-.target-input-wrap label {
-  font-size: 0.7rem;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--text-dim);
-}
-
-.target-input {
-  width: 96px;
-  border: none;
-  background: transparent;
-  color: #5eead4;
-  font-size: 0.8rem;
-  font-weight: 600;
-  outline: none;
-}
-
 /* Synced Video Preview */
 .video-preview-wrap {
   position: relative;
