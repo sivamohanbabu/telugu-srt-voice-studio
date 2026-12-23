@@ -1,11 +1,18 @@
-"""Fast, accurate, timestamp-preserving SRT translator for all 10 Indian languages.
+"""Sentence-context, timestamp-preserving SRT translator for all 10 Indian languages.
 
-Uses Google Translate's neural GTX endpoint (via httpx async) with:
-  - Batched multi-cue packing (~15x fewer HTTP calls than cue-by-cue)
-  - Strict line-count verification with automatic per-cue retry fallback
-  - Automatic MyMemory fallback if rate-limited
-  - Optional technical-term preservation (keeps terms like Linux, DGX, API intact)
-  - SHA-256 disk caching (.cache/translations/) for near-instant repeat runs
+Why sentence-context beats cue-by-cue SRT translation (especially for Telugu, Hindi, Tamil, etc.):
+  English is SVO while Indian languages are SOV. When one English sentence is split across
+  2-4 subtitle cues, translating each cue alone breaks verbs, pronouns, and word order
+  (e.g., "sits between..." -> "కూర్చునే సాఫ్ట్‌వేర్" or "...will / do on DGX" -> "చేయండి").
+
+This engine:
+  1. Groups consecutive SRT cues into COMPLETE sentences (until . ? ! or long pause >= 1.2s).
+  2. Translates each complete sentence with full grammatical context (Google GTX + MyMemory fallback).
+  3. Protects technical/brand terms (Linux, DGX, Ubuntu, CPU, RAM...) so they stay intact.
+  4. Projects each translated sentence cleanly back onto the original cue timestamps at natural
+     punctuation/word boundaries — preserving 100% EXACT cue count and timings.
+  5. Normalizes ZWNJ/suffix spacing for crisp TTS pronunciation in Telugu & all Indic scripts.
+  6. Caches full sentences on disk via SHA-256 (tr_v2) for instant repeat runs.
 """
 
 from __future__ import annotations
@@ -22,7 +29,6 @@ import httpx
 
 from .srt_parser import Cue, serialize_srt
 
-# Map SwaraSRT Indian locale codes -> ISO translation codes
 LOCALE_TO_LANG: Dict[str, str] = {
     "auto": "auto",
     "te-IN": "te",
@@ -40,20 +46,23 @@ LOCALE_TO_LANG: Dict[str, str] = {
 GTX_URL = "https://translate.googleapis.com/translate_a/single"
 MYMEMORY_URL = "https://api.mymemory.translated.net/get"
 SEPARATOR_LINE = "[[[SWT_SEP]]]"
+SENTENCE_END_RE = re.compile(r"""[.?!।\u0964\u0965]["')\]”’]*\s*$""")
+MULTISPACE_RE = re.compile(r"\s+")
+ZWNJ = "\u200c"
+ZWJ = "\u200d"
 
 
 def _cache_key(text: str, src: str, tgt: str) -> str:
-    payload = f"tr_v1|{src}|{tgt}|{text.strip()}"
+    payload = f"tr_v3|{src}|{tgt}|{text.strip()}"
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:24]
 
 
 def _protect_terms(text: str, terms: List[str]) -> Tuple[str, List[Tuple[str, str]]]:
-    """Replace technical terms with neutral tokens so MT doesn't transliterate/mangle them."""
+    """Replace technical terms with neutral tokens so MT doesn't mangle them."""
     if not terms:
         return text, []
     protected = text
     mapping: List[Tuple[str, str]] = []
-    # Match longer terms first so "DGX OS" protects before "DGX"
     for term in sorted({t.strip() for t in terms if t.strip()}, key=len, reverse=True):
         rx = re.compile(rf"(?<![A-Za-z0-9]){re.escape(term)}(?![A-Za-z0-9])")
         if rx.search(protected):
@@ -66,12 +75,132 @@ def _protect_terms(text: str, terms: List[str]) -> Tuple[str, List[Tuple[str, st
 def _restore_terms(text: str, mapping: List[Tuple[str, str]]) -> str:
     out = text
     for token, term in mapping:
-        out = re.sub(re.escape(token), term, out, flags=re.IGNORECASE)
+        # Handle occasional spaces inserted by MT inside token
+        num = re.search(r"\d+", token)
+        if num:
+            flex = rf"Z\s*X\s*Q\s*{num.group(0)}\s*Q\s*X\s*Z"
+            out = re.sub(flex, term, out, flags=re.IGNORECASE)
+        else:
+            out = re.sub(re.escape(token), term, out, flags=re.IGNORECASE)
     return out
 
 
+def polish_indic_text(text: str, target_locale: str) -> str:
+    """Clean MT punctuation artifacts while preserving proper Indic ZWNJ conjuncts."""
+    out = (text or "")
+    # Clean accidental separator leaks
+    out = re.sub(r"\[\[\[?\s*SWT_SEP\s*\]?\]\]", " ", out, flags=re.IGNORECASE)
+    # Remove stray spaces before punctuation
+    out = re.sub(r"\s+([,.;:?!।])", r"\1", out)
+    # Convert ZWNJ ONLY between Latin word and Indic suffix (e.g. "Linux\u200cకు" -> "Linux కు")
+    # while KEEPING native Telugu ZWNJ inside words like "సాఫ్ట్‌వేర్", "హార్డ్‌వేర్", "సిస్టమ్‌లో"!
+    if target_locale != "en-IN":
+        out = re.sub(
+            rf"([A-Za-z0-9])\s*{ZWNJ}*([\u0600-\u06FF\u0900-\u0DFF])",
+            r"\1 \2",
+            out,
+        )
+    # Normalize whitespace
+    out = MULTISPACE_RE.sub(" ", out).strip()
+    return out
+
+
+def _group_cues_into_sentences(
+    cues: List[Cue],
+    *,
+    max_cues_per_group: int = 5,
+    max_chars_per_group: int = 380,
+    pause_split_ms: int = 1200,
+) -> List[List[Cue]]:
+    """Group consecutive fragmented subtitle cues into complete grammatical sentences."""
+    if not cues:
+        return []
+
+    groups: List[List[Cue]] = []
+    cur: List[Cue] = []
+    cur_chars = 0
+
+    for i, cue in enumerate(cues):
+        cur.append(cue)
+        cur_chars += len(cue.text) + 1
+
+        next_cue = cues[i + 1] if i + 1 < len(cues) else None
+        gap_ms = (next_cue.start_ms - cue.end_ms) if next_cue else 99_999
+        ends_sentence = bool(SENTENCE_END_RE.search(cue.text.strip()))
+        # Also split when next cue starts with a clear numbered question/section marker
+        next_starts_new = bool(
+            next_cue
+            and re.match(r"^(Question\s+\d+|Answers?:|Let's\s|Now\s+let|So\s+which)", next_cue.text.strip(), re.I)
+        )
+
+        if (
+            ends_sentence
+            or gap_ms >= pause_split_ms
+            or len(cur) >= max_cues_per_group
+            or cur_chars >= max_chars_per_group
+            or next_starts_new
+            or next_cue is None
+        ):
+            groups.append(cur)
+            cur = []
+            cur_chars = 0
+
+    return groups
+
+
+def _project_sentence_to_cues(translated: str, group: List[Cue]) -> List[str]:
+    """Split a translated full sentence back across `len(group)` cue slots cleanly."""
+    k = len(group)
+    if k == 1:
+        return [translated.strip()]
+
+    words = translated.strip().split()
+    if not words:
+        return [""] * k
+    if len(words) <= k:
+        # Fewer translated words than cues: distribute 1 per cue, pad tail with empty or hold
+        out = [words[i] if i < len(words) else "" for i in range(k)]
+        # Avoid empty trailing cue by duplicating nothing — shift if needed
+        return [s or "..." for s in out]
+
+    # Weight each original cue by blended character length & duration share
+    char_weights = [max(1, len(c.text.strip())) for c in group]
+    dur_weights = [max(250, c.end_ms - c.start_ms) for c in group]
+    c_sum = sum(char_weights)
+    d_sum = sum(dur_weights)
+    weights = [0.65 * (cw / c_sum) + 0.35 * (dw / d_sum) for cw, dw in zip(char_weights, dur_weights)]
+
+    # Compute ideal cumulative split word indices
+    cuts: List[int] = [0]
+    cum = 0.0
+    for i in range(k - 1):
+        cum += weights[i]
+        ideal = int(round(cum * len(words)))
+        min_pos = cuts[-1] + 1
+        max_pos = len(words) - (k - 1 - i)
+        ideal = max(min_pos, min(max_pos, ideal))
+
+        # Prefer natural punctuation boundary (comma, colon, semicolon, em-dash) within +/-2 words
+        best = ideal
+        best_score = -1.0
+        lo = max(min_pos, ideal - 2)
+        hi = min(max_pos, ideal + 2)
+        for pos in range(lo, hi + 1):
+            prev_word = words[pos - 1]
+            punct_bonus = 2.0 if re.search(r"[,;:—–\-।.?!]$", prev_word) else 0.0
+            dist_penalty = abs(pos - ideal) * 0.45
+            score = punct_bonus - dist_penalty
+            if score > best_score:
+                best_score = score
+                best = pos
+        cuts.append(best)
+    cuts.append(len(words))
+
+    return [" ".join(words[cuts[i] : cuts[i + 1]]).strip() for i in range(k)]
+
+
 class SRTTranslator:
-    """Async concurrent SRT translator with disk caching and exact cue-count guarantees."""
+    """Async sentence-context SRT translator with disk caching & exact timestamp preservation."""
 
     def __init__(self, cache_dir: Path) -> None:
         self.cache_dir = cache_dir
@@ -103,13 +232,7 @@ class SRTTranslator:
     async def _gtx_translate(
         self, client: httpx.AsyncClient, text: str, src: str, tgt: str
     ) -> str:
-        params = {
-            "client": "gtx",
-            "sl": src,
-            "tl": tgt,
-            "dt": "t",
-            "q": text,
-        }
+        params = {"client": "gtx", "sl": src, "tl": tgt, "dt": "t", "q": text}
         r = await client.get(GTX_URL, params=params, timeout=20.0)
         r.raise_for_status()
         data = r.json()
@@ -138,7 +261,6 @@ class SRTTranslator:
                 return (await self._gtx_translate(client, text, src, tgt)).strip()
             except Exception:
                 await asyncio.sleep(0.3 * (attempt + 1))
-        # Fallback to MyMemory
         return (await self._mymemory_translate(client, text, src, tgt)).strip()
 
     async def translate_cues(
@@ -150,39 +272,47 @@ class SRTTranslator:
         preserve_terms: Optional[List[str]] = None,
         max_batch_chars: int = 1600,
     ) -> Tuple[List[Cue], dict]:
-        """Translate a list of Cue objects while preserving exact timestamps & cue count."""
+        """Translate cues using FULL sentence context, then project cleanly back onto cue timings."""
         src = LOCALE_TO_LANG.get(source_locale, source_locale.split("-")[0] or "auto")
         tgt = LOCALE_TO_LANG.get(target_locale, target_locale.split("-")[0])
 
-        # Same language shortcut
         if src == tgt and src != "auto":
             return [
                 Cue(c.index, c.start_ms, c.end_ms, c.text, c.voice) for c in cues
-            ], {"target_locale": target_locale, "cache_hits": len(cues), "total_cues": len(cues)}
+            ], {
+                "target_locale": target_locale,
+                "cache_hits": len(cues),
+                "total_cues": len(cues),
+                "sentence_groups": len(cues),
+            }
 
         terms = preserve_terms or []
-        results: List[Optional[str]] = [None] * len(cues)
+        groups = _group_cues_into_sentences(cues)
+        group_texts = [
+            MULTISPACE_RE.sub(" ", " ".join(c.text.strip() for c in grp)).strip()
+            for grp in groups
+        ]
+
+        group_results: List[Optional[str]] = [None] * len(groups)
         cache_hits = 0
         misses: List[Tuple[int, str, List[Tuple[str, str]]]] = []
 
-        for i, c in enumerate(cues):
-            cleaned = c.text.strip()
-            if not cleaned:
-                results[i] = ""
+        for g_idx, g_text in enumerate(group_texts):
+            if not g_text:
+                group_results[g_idx] = ""
                 continue
-            cached = self._read_cache(cleaned, src, tgt)
+            cached = self._read_cache(g_text, src, tgt)
             if cached is not None:
-                results[i] = cached
-                cache_hits += 1
+                group_results[g_idx] = cached
+                cache_hits += len(groups[g_idx])
             else:
-                prot, mp = _protect_terms(cleaned, terms)
-                misses.append((i, prot, mp))
+                prot, mp = _protect_terms(g_text, terms)
+                misses.append((g_idx, prot, mp))
 
         if misses:
             async with httpx.AsyncClient(
-                headers={"User-Agent": "Mozilla/5.0 (compatible; SwaraSRT/1.3)"}
+                headers={"User-Agent": "Mozilla/5.0 (compatible; SwaraSRT/2.0)"}
             ) as client:
-                # Pack uncached cues into batches using a distinctive line separator
                 batches: List[List[Tuple[int, str, List[Tuple[str, str]]]]] = []
                 cur: List[Tuple[int, str, List[Tuple[str, str]]]] = []
                 cur_len = 0
@@ -199,46 +329,54 @@ class SRTTranslator:
 
                 for batch in batches:
                     if len(batch) == 1:
-                        idx, prot, mp = batch[0]
-                        tr = _restore_terms(await self._translate_one_raw(client, prot, src, tgt), mp)
-                        results[idx] = tr
-                        self._write_cache(cues[idx].text.strip(), src, tgt, tr)
+                        g_idx, prot, mp = batch[0]
+                        raw_tr = await self._translate_one_raw(client, prot, src, tgt)
+                        tr = polish_indic_text(_restore_terms(raw_tr, mp), target_locale)
+                        group_results[g_idx] = tr
+                        self._write_cache(group_texts[g_idx], src, tgt, tr)
                         continue
 
                     joined = f"\n{SEPARATOR_LINE}\n".join(item[1] for item in batch)
                     try:
                         tr_joined = await self._gtx_translate(client, joined, src, tgt)
-                        # Split flexibly in case spaces appeared around brackets
                         parts = re.split(r"\s*\[\[\[\s*SWT_SEP\s*\]\]\]\s*", tr_joined)
                         if len(parts) == len(batch):
-                            for (idx, _prot, mp), part in zip(batch, parts):
-                                restored = _restore_terms(part.strip(), mp)
-                                results[idx] = restored
-                                self._write_cache(cues[idx].text.strip(), src, tgt, restored)
+                            for (g_idx, _prot, mp), part in zip(batch, parts):
+                                tr = polish_indic_text(_restore_terms(part.strip(), mp), target_locale)
+                                group_results[g_idx] = tr
+                                self._write_cache(group_texts[g_idx], src, tgt, tr)
                             continue
                     except Exception:
                         pass
 
-                    # Safe per-cue fallback guarantees 100% exact timestamp alignment
-                    for idx, prot, mp in batch:
-                        tr = _restore_terms(await self._translate_one_raw(client, prot, src, tgt), mp)
-                        results[idx] = tr
-                        self._write_cache(cues[idx].text.strip(), src, tgt, tr)
+                    # Safe per-sentence fallback
+                    for g_idx, prot, mp in batch:
+                        raw_tr = await self._translate_one_raw(client, prot, src, tgt)
+                        tr = polish_indic_text(_restore_terms(raw_tr, mp), target_locale)
+                        group_results[g_idx] = tr
+                        self._write_cache(group_texts[g_idx], src, tgt, tr)
 
-        translated_cues = [
-            Cue(
-                index=c.index,
-                start_ms=c.start_ms,
-                end_ms=c.end_ms,
-                text=(results[i] if results[i] is not None else c.text).strip(),
-                voice=None,
-            )
-            for i, c in enumerate(cues)
-        ]
+        # Project each full translated sentence back onto its original cue timestamps
+        translated_cues: List[Cue] = []
+        for g_idx, grp in enumerate(groups):
+            full_tr = group_results[g_idx] if group_results[g_idx] is not None else group_texts[g_idx]
+            split_texts = _project_sentence_to_cues(full_tr, grp)
+            for cue, piece in zip(grp, split_texts):
+                translated_cues.append(
+                    Cue(
+                        index=cue.index,
+                        start_ms=cue.start_ms,
+                        end_ms=cue.end_ms,
+                        text=piece,
+                        voice=None,
+                    )
+                )
+
         return translated_cues, {
             "target_locale": target_locale,
             "cache_hits": cache_hits,
             "total_cues": len(cues),
+            "sentence_groups": len(groups),
         }
 
     async def translate_to_many(
@@ -250,7 +388,7 @@ class SRTTranslator:
         preserve_terms: Optional[List[str]] = None,
         concurrency: int = 4,
     ) -> Dict[str, Tuple[List[Cue], str, dict]]:
-        """Translate one SRT into multiple Indian languages concurrently."""
+        """Translate one SRT into multiple Indian languages concurrently with sentence context."""
         sem = asyncio.Semaphore(max(1, min(6, concurrency)))
         out: Dict[str, Tuple[List[Cue], str, dict]] = {}
 

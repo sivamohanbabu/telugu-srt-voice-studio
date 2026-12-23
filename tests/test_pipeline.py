@@ -451,12 +451,38 @@ def test_srt_translator_unit(tmp_path: Path):
     import io
     import zipfile
     import app.main as main_mod
-    from app.translator import _protect_terms, _restore_terms
+    from app.translator import (
+        _group_cues_into_sentences,
+        _project_sentence_to_cues,
+        _protect_terms,
+        _restore_terms,
+        polish_indic_text,
+    )
+    from app.srt_parser import Cue as SrtCue
 
     # Term protection & restoration
     prot, mp = _protect_terms("Introduction to Linux and DGX OS", ["Linux", "DGX OS", "DGX"])
     assert "Linux" not in prot and "DGX OS" not in prot
     assert _restore_terms(prot, mp) == "Introduction to Linux and DGX OS"
+
+    # Native Telugu ZWNJ preserved inside words, Latin+Telugu ZWNJ turned into clean space
+    polished = polish_indic_text("Linux\u200cకు మరియు సాఫ్ట్\u200cవేర్ , హార్డ్\u200cవేర్.", "te-IN")
+    assert "Linux కు" in polished
+    assert "సాఫ్ట్\u200cవేర్" in polished
+    assert "హార్డ్\u200cవేర్" in polished
+    assert " ," not in polished
+
+    # Sentence grouping merges fragmented English cues until period
+    frag = [
+        SrtCue(1, 0, 2000, "What do a small home router,"),
+        SrtCue(2, 2000, 4000, "and a supercomputer have in common?"),
+        SrtCue(3, 5000, 7000, "They run Linux."),
+    ]
+    grps = _group_cues_into_sentences(frag)
+    assert len(grps) == 2 and len(grps[0]) == 2 and len(grps[1]) == 1
+    proj = _project_sentence_to_cues("చిన్న హోమ్ రూటర్, సూపర్ కంప్యూటర్లకు ఉమ్మడిగా ఏమి ఉంది?", grps[0])
+    assert len(proj) == 2 and all(proj)
+    assert " ".join(proj) == "చిన్న హోమ్ రూటర్, సూపర్ కంప్యూటర్లకు ఉమ్మడిగా ఏమి ఉంది?"
 
     # API test with mocked translator to verify exact timestamps + ZIP
     orig_fn = main_mod.translator.translate_to_many
