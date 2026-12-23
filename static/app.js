@@ -92,6 +92,7 @@ const el = {
   browseBtn: document.getElementById("browseBtn"),
   pasteOpenBtn: document.getElementById("pasteOpenBtn"),
   loadDemoBtn: document.getElementById("loadDemoBtn"),
+  removeSrtBtn: document.getElementById("removeSrtBtn"),
 
   kpiCues: document.getElementById("kpiCues"),
   kpiDuration: document.getElementById("kpiDuration"),
@@ -345,9 +346,33 @@ function applyParsedScript(data) {
   }
   el.generateBtn.disabled = state.cues.length === 0;
   el.exportSrtBtn.disabled = state.cues.length === 0;
+  el.removeSrtBtn.classList.toggle("hidden", state.cues.length === 0);
   renderCues();
   toast(`Loaded ${state.cues.length} cues from ${state.filename}`);
 }
+
+el.removeSrtBtn.addEventListener("click", () => {
+  state.filename = "telugu_audio.srt";
+  state.cues = [];
+  state.activeCueIdx = null;
+  state.searchQuery = "";
+  el.cueSearchInput.value = "";
+  el.loadedFileTitle.innerHTML = "Drop your Telugu <code>.srt</code> file here";
+  el.loadedFileSub.textContent =
+    "Supports UTF-8 & UTF-16 SRT · Instant parsing · Mixed Telugu + English preserved";
+  el.kpiCues.textContent = "0";
+  el.kpiDuration.textContent = "00:00";
+  if (!state.videoAsset) {
+    state.targetDurationMs = null;
+    el.targetDurationInput.value = "";
+  }
+  el.generateBtn.disabled = true;
+  el.exportSrtBtn.disabled = true;
+  el.removeSrtBtn.classList.add("hidden");
+  el.videoOverlayCaption.textContent = "";
+  renderCues();
+  toast("Removed SRT file.");
+});
 
 // ---------- Video Upload, Exact Length Probe & SRT Scaling ----------
 
@@ -659,6 +684,11 @@ function renderCues() {
     delBtn.addEventListener("click", () => {
       state.cues = state.cues.filter((c) => c.index !== cue.index);
       el.kpiCues.textContent = state.cues.length;
+      if (state.cues.length === 0) {
+        el.generateBtn.disabled = true;
+        el.exportSrtBtn.disabled = true;
+        el.removeSrtBtn.classList.add("hidden");
+      }
       renderCues();
     });
 
@@ -690,6 +720,7 @@ el.addCueBtn.addEventListener("click", () => {
   el.kpiCues.textContent = state.cues.length;
   el.generateBtn.disabled = false;
   el.exportSrtBtn.disabled = false;
+  el.removeSrtBtn.classList.remove("hidden");
   renderCues();
   el.cueList.scrollTop = el.cueList.scrollHeight;
 });
