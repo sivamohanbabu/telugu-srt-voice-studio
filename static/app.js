@@ -1087,12 +1087,12 @@ function drawWaveform() {
     const y = (h - barH) / 2;
     const played = i / barCount <= progress;
     ctx.fillStyle = played
-      ? "#14b8a6"
+      ? "#f4f4f5"
       : !el.mainAudio.paused
-      ? "rgba(99, 102, 241, 0.55)"
-      : "rgba(148, 163, 184, 0.25)";
+      ? "#52525b"
+      : "#27272a";
     ctx.beginPath();
-    ctx.roundRect(x, y, barW, barH, 3);
+    ctx.roundRect(x, y, barW, barH, 1.5);
     ctx.fill();
   }
 
