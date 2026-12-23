@@ -3,13 +3,23 @@
 from pathlib import Path
 from fastapi.testclient import TestClient
 
-from app.audio_merger import concat_mp3_fast, strip_id3_tags
+from app.audio_merger import (
+    build_atempo_filter,
+    concat_mp3_fast,
+    get_ffmpeg_exe,
+    mux_video_with_audio,
+    probe_media_info,
+    strip_id3_tags,
+)
 from app.main import app
 from app.srt_parser import (
     build_continuous_chunks,
     clean_subtitle_text,
+    format_duration_precise,
     ms_to_srt_timestamp,
+    parse_duration_string,
     parse_srt_summary,
+    scale_cues_to_duration,
     serialize_srt,
 )
 from app.tts_engine import cache_key_for, format_pitch, format_rate, format_volume
@@ -131,3 +141,122 @@ def test_api_endpoints():
     r_export = client.post("/api/export-srt", json={"cues": demo["cues"][:3]})
     assert r_export.status_code == 200
     assert "-->" in r_export.text
+
+    r_scale = client.post(
+        "/api/scale-srt",
+        json={"cues": demo["cues"][:10], "target_duration_str": "01:00.000"},
+    )
+    assert r_scale.status_code == 200
+    scaled_data = r_scale.json()
+    assert scaled_data["target_duration_ms"] == 60_000
+    assert scaled_data["cues"][-1]["end_ms"] <= 60_000
+
+
+def test_scale_and_duration_helpers():
+    assert parse_duration_string("08:40.500") == 520_500
+    assert parse_duration_string("01:02:03,250") == 3_723_250
+    assert parse_duration_string("45.2") == 45_200
+    assert format_duration_precise(520_500) == "08:40.500"
+    assert "atempo=2.0" in build_atempo_filter(2.8)
+    assert "atempo=0.5" in build_atempo_filter(0.35)
+
+    content = SAMPLE_SRT.read_text(encoding="utf-8-sig")
+    cues, _ = parse_srt_summary(content)
+    scaled_up = scale_cues_to_duration(cues, 600_000, preserve_lead_in=True)
+    assert scaled_up[0].start_ms == cues[0].start_ms
+    assert scaled_up[-1].end_ms == 600_000
+    assert all(
+        scaled_up[i].start_ms >= scaled_up[i - 1].end_ms
+        for i in range(1, len(scaled_up))
+    )
+
+    scaled_down = scale_cues_to_duration(cues, 240_000, preserve_lead_in=False)
+    assert scaled_down[-1].end_ms <= 240_000
+
+
+def test_video_upload_exact_sync_and_mux(tmp_path: Path):
+    import asyncio
+    import subprocess
+    from app.audio_merger import build_timeline_mp3
+
+    ff = get_ffmpeg_exe()
+    if not ff:
+        return
+
+    # 1. Generate a 6-second synthetic MP4 video with a sine audio track
+    src_video = tmp_path / "sample.mp4"
+    subprocess.run(
+        [
+            ff, "-y", "-hide_banner", "-loglevel", "error",
+            "-f", "lavfi", "-i", "color=c=0x101828:s=320x180:d=6:r=25",
+            "-f", "lavfi", "-i", "sine=frequency=440:duration=6",
+            "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest",
+            str(src_video),
+        ],
+        check=True,
+        timeout=30,
+    )
+
+    # 2. Upload via FastAPI and verify exact probed duration
+    client = TestClient(app)
+    r_up = client.post(
+        "/api/upload-video",
+        files={"file": ("sample.mp4", src_video.read_bytes(), "video/mp4")},
+    )
+    assert r_up.status_code == 200
+    up = r_up.json()
+    assert abs(up["duration_ms"] - 6000) <= 120
+    assert up["width"] == 320 and up["height"] == 180
+    assert up["has_audio"] is True
+
+    # 3. Synthesize 2 short dummy MP3 tone clips & build exact 6000ms synced timeline
+    clip_a = tmp_path / "a.mp3"
+    clip_b = tmp_path / "b.mp3"
+    subprocess.run(
+        [ff, "-y", "-hide_banner", "-loglevel", "error",
+         "-f", "lavfi", "-i", "sine=frequency=520:duration=1.8",
+         "-ar", "24000", "-ac", "1", "-b:a", "48k", str(clip_a)],
+        check=True,
+    )
+    subprocess.run(
+        [ff, "-y", "-hide_banner", "-loglevel", "error",
+         "-f", "lavfi", "-i", "sine=frequency=660:duration=2.4",
+         "-ar", "24000", "-ac", "1", "-b:a", "48k", str(clip_b)],
+        check=True,
+    )
+
+    out_mp3 = tmp_path / "synced.mp3"
+    segs = [
+        {"index": 1, "start_ms": 500, "end_ms": 2300, "path": clip_a, "text": "ఒకటి", "voice": "te-IN-ShrutiNeural"},
+        {"index": 2, "start_ms": 3000, "end_ms": 4800, "path": clip_b, "text": "రెండు", "voice": "te-IN-ShrutiNeural"},
+    ]
+    _, report = asyncio.run(
+        build_timeline_mp3(
+            segs,
+            out_mp3,
+            auto_fit_tempo=True,
+            strict_slot=True,
+            target_duration_ms=up["duration_ms"],
+        )
+    )
+    assert abs(report["output_duration_ms"] - up["duration_ms"]) <= 80
+    assert report["cues_fitted"] == 1  # clip_b (2.4s) fitted into 1.8s slot!
+
+    # 4. Mux synced audio back into MP4 with ducked background audio
+    out_mp4 = tmp_path / "final_synced.mp4"
+    asyncio.run(
+        mux_video_with_audio(
+            src_video,
+            out_mp3,
+            out_mp4,
+            bg_volume=0.15,
+            target_duration_ms=up["duration_ms"],
+        )
+    )
+    final_info = probe_media_info(out_mp4)
+    assert abs(final_info["duration_ms"] - up["duration_ms"]) <= 120
+    assert final_info["has_audio"] is True
+
+    # Cleanup uploaded video
+    client.delete(f"/api/videos/{up['video_id']}")
+

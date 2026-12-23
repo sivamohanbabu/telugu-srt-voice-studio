@@ -19,6 +19,8 @@ const state = {
   toastTimer: null,
   activeCueBtn: null,
   earlyPreviewActive: false,
+  videoAsset: null,
+  targetDurationMs: null,
 };
 
 // Elements
@@ -39,6 +41,33 @@ const el = {
   modeDescription: document.getElementById("modeDescription"),
   autoFitRow: document.getElementById("autoFitRow"),
   autoFitToggle: document.getElementById("autoFitToggle"),
+  strictSlotRow: document.getElementById("strictSlotRow"),
+  strictSlotToggle: document.getElementById("strictSlotToggle"),
+  maxTempoGroup: document.getElementById("maxTempoGroup"),
+  maxTempoSlider: document.getElementById("maxTempoSlider"),
+  maxTempoVal: document.getElementById("maxTempoVal"),
+  scaleSrtToggle: document.getElementById("scaleSrtToggle"),
+  muxVideoToggle: document.getElementById("muxVideoToggle"),
+  bgAudioGroup: document.getElementById("bgAudioGroup"),
+  bgAudioSlider: document.getElementById("bgAudioSlider"),
+  bgAudioVal: document.getElementById("bgAudioVal"),
+
+  videoSyncBar: document.getElementById("videoSyncBar"),
+  videoFileInput: document.getElementById("videoFileInput"),
+  loadedVideoTitle: document.getElementById("loadedVideoTitle"),
+  loadedVideoSub: document.getElementById("loadedVideoSub"),
+  targetDurationInput: document.getElementById("targetDurationInput"),
+  browseVideoBtn: document.getElementById("browseVideoBtn"),
+  scaleSrtBtn: document.getElementById("scaleSrtBtn"),
+  removeVideoBtn: document.getElementById("removeVideoBtn"),
+  videoPreviewWrap: document.getElementById("videoPreviewWrap"),
+  videoPreview: document.getElementById("videoPreview"),
+  videoOverlayCaption: document.getElementById("videoOverlayCaption"),
+  syncAuditBanner: document.getElementById("syncAuditBanner"),
+  syncAuditStatus: document.getElementById("syncAuditStatus"),
+  syncAuditDetails: document.getElementById("syncAuditDetails"),
+  downloadSyncedSrtBtn: document.getElementById("downloadSyncedSrtBtn"),
+  downloadMp4Btn: document.getElementById("downloadMp4Btn"),
 
   rateSlider: document.getElementById("rateSlider"),
   rateVal: document.getElementById("rateVal"),
@@ -138,6 +167,42 @@ function fmtBytes(bytes) {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
+function fmtMsPrecise(ms) {
+  if (ms == null || !Number.isFinite(ms)) return "00:00.000";
+  const clamped = Math.max(0, Math.round(ms));
+  const hrs = Math.floor(clamped / 3600000);
+  const mins = Math.floor((clamped % 3600000) / 60000);
+  const secs = Math.floor((clamped % 60000) / 1000);
+  const millis = clamped % 1000;
+  if (hrs > 0) {
+    return `${String(hrs).padStart(2, "0")}:${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}.${String(millis).padStart(3, "0")}`;
+  }
+  return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}.${String(millis).padStart(3, "0")}`;
+}
+
+function parseDurationInput(raw) {
+  const s = (raw || "").trim().replace(",", ".");
+  if (!s) return null;
+  const parts = s.split(":");
+  try {
+    if (parts.length === 1) {
+      const sec = Number(parts[0]);
+      return Number.isFinite(sec) && sec >= 0.5 ? Math.round(sec * 1000) : null;
+    }
+    if (parts.length === 2) {
+      const m = Number(parts[0]), sec = Number(parts[1]);
+      return Number.isFinite(m) && Number.isFinite(sec) ? Math.round((m * 60 + sec) * 1000) : null;
+    }
+    if (parts.length === 3) {
+      const h = Number(parts[0]), m = Number(parts[1]), sec = Number(parts[2]);
+      return Number.isFinite(h) && Number.isFinite(m) && Number.isFinite(sec)
+        ? Math.round((h * 3600 + m * 60 + sec) * 1000)
+        : null;
+    }
+  } catch {}
+  return null;
+}
+
 function msToShortTs(ms) {
   const s = Math.floor(Math.max(0, ms) / 1000);
   const m = Math.floor(s / 60);
@@ -222,11 +287,15 @@ function setMode(mode) {
     el.modeDescription.textContent =
       "Groups adjacent cues into natural sentence chunks synthesized in parallel for minimal latency and smooth narration.";
     el.autoFitRow.classList.add("hidden");
+    el.strictSlotRow.classList.add("hidden");
+    el.maxTempoGroup.classList.add("hidden");
   } else {
     el.modeHintBadge.textContent = "Exact Sync";
     el.modeDescription.textContent =
       "Aligns every cue to its exact SRT start timestamp with optional tempo fitting so audio stays locked to video.";
     el.autoFitRow.classList.remove("hidden");
+    el.strictSlotRow.classList.remove("hidden");
+    el.maxTempoGroup.classList.remove("hidden");
   }
 }
 
@@ -241,11 +310,18 @@ function syncSliderLabels() {
   el.pitchVal.textContent = `${p >= 0 ? "+" : ""}${p}Hz`;
   el.volumeVal.textContent = `${v >= 0 ? "+" : ""}${v}%`;
   el.concurrencyVal.textContent = `${el.concurrencySlider.value}×`;
+  el.maxTempoVal.textContent = `${Number(el.maxTempoSlider.value).toFixed(2)}×`;
+  el.bgAudioVal.textContent = `${el.bgAudioSlider.value}%`;
 }
 
-[el.rateSlider, el.pitchSlider, el.volumeSlider, el.concurrencySlider].forEach((s) =>
-  s.addEventListener("input", syncSliderLabels)
-);
+[
+  el.rateSlider,
+  el.pitchSlider,
+  el.volumeSlider,
+  el.concurrencySlider,
+  el.maxTempoSlider,
+  el.bgAudioSlider,
+].forEach((s) => s.addEventListener("input", syncSliderLabels));
 
 el.resetProsodyBtn.addEventListener("click", () => {
   el.rateSlider.value = 0;
@@ -263,12 +339,136 @@ function applyParsedScript(data) {
   el.loadedFileTitle.textContent = state.filename;
   el.loadedFileSub.textContent = `${data.summary.cue_count} cues · ${data.summary.total_words} words · ${data.summary.total_chars.toLocaleString()} chars`;
   el.kpiCues.textContent = data.summary.cue_count;
-  el.kpiDuration.textContent = data.summary.duration_formatted;
+  el.kpiDuration.textContent = data.summary.duration_precise || data.summary.duration_formatted;
+  if (!state.videoAsset && !el.targetDurationInput.value.trim()) {
+    el.targetDurationInput.value = data.summary.duration_precise || "";
+  }
   el.generateBtn.disabled = state.cues.length === 0;
   el.exportSrtBtn.disabled = state.cues.length === 0;
   renderCues();
   toast(`Loaded ${state.cues.length} cues from ${state.filename}`);
 }
+
+// ---------- Video Upload, Exact Length Probe & SRT Scaling ----------
+
+async function uploadVideoFile(file) {
+  const origText = el.browseVideoBtn.textContent;
+  el.browseVideoBtn.textContent = "Probing…";
+  el.browseVideoBtn.disabled = true;
+  el.loadedVideoTitle.textContent = `Uploading ${file.name}…`;
+  try {
+    const fd = new FormData();
+    fd.append("file", file);
+    const res = await fetch("/api/upload-video", { method: "POST", body: fd });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "Video upload failed");
+
+    state.videoAsset = data;
+    state.targetDurationMs = data.duration_ms;
+    el.targetDurationInput.value = data.duration_formatted;
+    el.loadedVideoTitle.textContent = `${data.filename}`;
+    const resText = data.width && data.height ? ` · ${data.width}×${data.height}` : "";
+    const fpsText = data.fps ? ` @ ${data.fps} fps` : "";
+    const audioText = data.has_audio ? " · Has original audio" : " · Video only";
+    el.loadedVideoSub.textContent = `Exact length: ${data.duration_formatted} (${(data.duration_ms / 1000).toFixed(3)}s)${resText}${fpsText}${audioText}`;
+    el.removeVideoBtn.classList.remove("hidden");
+    el.bgAudioGroup.classList.toggle("hidden", !data.has_audio);
+    el.videoPreview.src = data.preview_url;
+    el.videoPreviewWrap.classList.remove("hidden");
+
+    // Recommend SRT Time-Synced mode when a video is uploaded
+    setMode("timeline");
+    toast(`Video length detected: ${data.duration_formatted} — switched to SRT Time-Synced mode!`);
+  } catch (err) {
+    el.loadedVideoTitle.textContent = "Optional: Upload video for exact length sync & MP4 mux";
+    toast(`Video error: ${err.message}`, 4500);
+  } finally {
+    el.browseVideoBtn.textContent = origText;
+    el.browseVideoBtn.disabled = false;
+  }
+}
+
+el.browseVideoBtn.addEventListener("click", () => el.videoFileInput.click());
+el.videoFileInput.addEventListener("change", (e) => {
+  if (e.target.files?.[0]) uploadVideoFile(e.target.files[0]);
+  e.target.value = "";
+});
+
+["dragenter", "dragover"].forEach((evt) => {
+  el.videoSyncBar.addEventListener(evt, (e) => {
+    e.preventDefault();
+    el.videoSyncBar.classList.add("dragover");
+  });
+});
+["dragleave", "drop"].forEach((evt) => {
+  el.videoSyncBar.addEventListener(evt, (e) => {
+    e.preventDefault();
+    el.videoSyncBar.classList.remove("dragover");
+  });
+});
+el.videoSyncBar.addEventListener("drop", (e) => {
+  const file = e.dataTransfer?.files?.[0];
+  if (file) uploadVideoFile(file);
+});
+
+el.removeVideoBtn.addEventListener("click", async () => {
+  if (state.videoAsset?.video_id) {
+    await fetch(`/api/videos/${state.videoAsset.video_id}`, { method: "DELETE" }).catch(() => {});
+  }
+  state.videoAsset = null;
+  state.targetDurationMs = null;
+  el.loadedVideoTitle.textContent = "Optional: Upload video for exact length sync & MP4 mux";
+  el.loadedVideoSub.textContent =
+    "Auto-detects exact duration (ms), resolution & fps · or enter a custom target length →";
+  el.removeVideoBtn.classList.add("hidden");
+  el.bgAudioGroup.classList.add("hidden");
+  el.videoPreview.removeAttribute("src");
+  el.videoPreviewWrap.classList.add("hidden");
+  el.videoOverlayCaption.textContent = "";
+  toast("Removed uploaded video.");
+});
+
+el.targetDurationInput.addEventListener("change", () => {
+  const parsed = parseDurationInput(el.targetDurationInput.value);
+  state.targetDurationMs = parsed;
+  if (parsed) {
+    el.targetDurationInput.value = fmtMsPrecise(parsed);
+  }
+});
+
+el.scaleSrtBtn.addEventListener("click", async () => {
+  if (!state.cues.length) return toast("Load an SRT file first.");
+  const targetMs =
+    parseDurationInput(el.targetDurationInput.value) || state.videoAsset?.duration_ms || null;
+  if (!targetMs) return toast("Upload a video or enter a custom target duration (MM:SS.mmm).");
+  try {
+    const res = await fetch("/api/scale-srt", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        cues: state.cues.map((c) => ({
+          index: c.index,
+          start_ms: c.start_ms,
+          end_ms: c.end_ms,
+          text: c.text,
+          voice: c.voice || null,
+        })),
+        target_duration_ms: targetMs,
+        preserve_lead_in: true,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "Scale failed");
+    state.cues = data.cues;
+    state.targetDurationMs = data.target_duration_ms;
+    el.targetDurationInput.value = data.target_formatted;
+    el.kpiDuration.textContent = data.summary.duration_precise || data.summary.duration_formatted;
+    renderCues();
+    toast(`Scaled ${state.cues.length} cues to exact length ${data.target_formatted}!`);
+  } catch (err) {
+    toast(`Scale error: ${err.message}`);
+  }
+});
 
 async function uploadSrtFile(file) {
   const fd = new FormData();
@@ -412,7 +612,9 @@ function renderCues() {
     tsBtn.textContent = `${msToShortTs(cue.start_ms)} → ${msToShortTs(cue.end_ms)}`;
     tsBtn.addEventListener("click", () => {
       if (el.mainAudio.src && Number.isFinite(el.mainAudio.duration)) {
-        el.mainAudio.currentTime = Math.min(el.mainAudio.duration, cue.start_ms / 1000);
+        const t = Math.min(el.mainAudio.duration, cue.start_ms / 1000);
+        el.mainAudio.currentTime = t;
+        if (state.videoAsset) el.videoPreview.currentTime = t;
         el.mainAudio.play().catch(() => {});
       }
     });
@@ -567,6 +769,9 @@ el.generateBtn.addEventListener("click", async () => {
   el.playEarlyBtn.classList.add("hidden");
   el.abSwitcher.classList.add("hidden");
   el.downloadZipBtn.classList.add("hidden");
+  el.downloadSyncedSrtBtn.classList.add("hidden");
+  el.downloadMp4Btn.classList.add("hidden");
+  el.syncAuditBanner.classList.add("hidden");
   el.downloadMp3Btn.classList.add("disabled-link");
   el.kpiTtfa.textContent = "—";
   el.kpiElapsed.textContent = "—";
@@ -575,6 +780,9 @@ el.generateBtn.addEventListener("click", async () => {
 
   setGeneratingUI(true);
   setStatusBadge("running", "Running");
+
+  const parsedTarget =
+    parseDurationInput(el.targetDurationInput.value) || state.videoAsset?.duration_ms || null;
 
   const payload = {
     title: state.filename,
@@ -594,6 +802,13 @@ el.generateBtn.addEventListener("click", async () => {
     concurrency: Number(el.concurrencySlider.value),
     normalize_zwnj: el.normalizeZwnjToggle.checked,
     auto_fit_tempo: el.autoFitToggle.checked,
+    strict_slot: el.strictSlotToggle.checked,
+    max_tempo: Number(el.maxTempoSlider.value),
+    video_id: state.videoAsset?.video_id || null,
+    target_duration_ms: parsedTarget,
+    scale_srt_to_target: el.scaleSrtToggle.checked,
+    mux_video: el.muxVideoToggle.checked && Boolean(state.videoAsset),
+    bg_audio_volume: Number(el.bgAudioSlider.value) / 100.0,
   };
 
   try {
@@ -652,7 +867,9 @@ function subscribeJobEvents(jobId) {
     el.progressPct.textContent = `${data.progress_pct}%`;
     el.progressLabel.textContent =
       data.status === "merging"
-        ? "Merging lossless MP3 frames…"
+        ? "Aligning audio timeline to exact duration…"
+        : data.status === "muxing"
+        ? "Muxing synced Telugu voice into MP4 video…"
         : `Synthesized ${data.completed_chunks} / ${data.total_chunks} chunks`;
     el.kpiElapsed.textContent = fmtMs(data.elapsed_ms);
     if (data.first_audio_ms) el.kpiTtfa.textContent = fmtMs(data.first_audio_ms);
@@ -686,6 +903,33 @@ function subscribeJobEvents(jobId) {
       : data.output_voices[0];
     state.activePlaybackVoice = primaryVoice;
     loadMainTrack(jobId, primaryVoice, false);
+
+    // Show exact sync accuracy banner
+    if (data.sync_report) {
+      const rep = data.sync_report;
+      const absDrift = Math.abs(rep.drift_ms || 0);
+      const exact = absDrift <= 80 && !rep.cues_overflow;
+      el.syncAuditBanner.classList.remove("hidden");
+      el.syncAuditBanner.classList.toggle("warn", !exact);
+      el.syncAuditStatus.textContent = exact ? "EXACT SYNC ✓" : "SYNC CHECK";
+      const fitNote = rep.cues_fitted ? ` · ${rep.cues_fitted} cues speed-fitted` : "";
+      const overNote = rep.cues_overflow ? ` · ${rep.cues_overflow} clipped at max tempo` : "";
+      const gTempo = rep.global_tempo && rep.global_tempo !== 1 ? ` · tempo ${rep.global_tempo}×` : "";
+      el.syncAuditDetails.textContent = `Target: ${rep.target_formatted} · Output Audio: ${rep.output_formatted} · Δ ${rep.drift_ms >= 0 ? "+" : ""}${rep.drift_ms}ms${gTempo}${fitNote}${overNote}`;
+    }
+
+    // Download Synced SRT
+    if (data.has_synced_srt) {
+      el.downloadSyncedSrtBtn.href = `/api/jobs/${jobId}/synced-srt`;
+      el.downloadSyncedSrtBtn.classList.remove("hidden");
+    }
+
+    // Download Muxed MP4 if video was uploaded & muxed
+    if (data.muxed_voices && data.muxed_voices.length > 0) {
+      const mv = data.muxed_voices.includes(primaryVoice) ? primaryVoice : data.muxed_voices[0];
+      el.downloadMp4Btn.href = `/api/jobs/${jobId}/video?voice=${encodeURIComponent(mv)}&download=true`;
+      el.downloadMp4Btn.classList.remove("hidden");
+    }
 
     // Setup A/B voice switcher if both generated
     if (data.output_voices.length > 1) {
@@ -756,6 +1000,9 @@ document.querySelectorAll(".ab-btn").forEach((btn) => {
       b.classList.toggle("active", b.dataset.abVoice === vid)
     );
     loadMainTrack(state.activeJobId, vid, true);
+    if (!el.downloadMp4Btn.classList.contains("hidden")) {
+      el.downloadMp4Btn.href = `/api/jobs/${state.activeJobId}/video?voice=${encodeURIComponent(vid)}&download=true`;
+    }
     toast(`Switched to ${vid.includes("Shruti") ? "Shruti (Female)" : "Mohan (Male)"}`);
   });
 });
@@ -846,21 +1093,33 @@ el.playPauseBtn.addEventListener("click", async () => {
 });
 
 el.skipBackBtn.addEventListener("click", () => {
-  el.mainAudio.currentTime = Math.max(0, el.mainAudio.currentTime - 5);
+  const t = Math.max(0, el.mainAudio.currentTime - 5);
+  el.mainAudio.currentTime = t;
+  if (state.videoAsset) el.videoPreview.currentTime = t;
 });
 el.skipFwdBtn.addEventListener("click", () => {
-  el.mainAudio.currentTime = Math.min(el.mainAudio.duration || 0, el.mainAudio.currentTime + 5);
+  const t = Math.min(el.mainAudio.duration || 0, el.mainAudio.currentTime + 5);
+  el.mainAudio.currentTime = t;
+  if (state.videoAsset) el.videoPreview.currentTime = t;
 });
 
 el.playbackSpeedSelect.addEventListener("change", () => {
-  el.mainAudio.playbackRate = Number(el.playbackSpeedSelect.value);
+  const rate = Number(el.playbackSpeedSelect.value);
+  el.mainAudio.playbackRate = rate;
+  if (state.videoAsset) el.videoPreview.playbackRate = rate;
 });
 
 el.mainAudio.addEventListener("play", () => {
   el.playPauseBtn.textContent = "❚❚";
+  if (state.videoAsset && el.videoPreview.src) {
+    el.videoPreview.currentTime = el.mainAudio.currentTime;
+    el.videoPreview.playbackRate = el.mainAudio.playbackRate;
+    el.videoPreview.play().catch(() => {});
+  }
 });
 el.mainAudio.addEventListener("pause", () => {
   el.playPauseBtn.textContent = "▶";
+  if (state.videoAsset) el.videoPreview.pause();
 });
 el.mainAudio.addEventListener("loadedmetadata", () => {
   el.totalTimeLabel.textContent = fmtTime(el.mainAudio.duration);
@@ -872,19 +1131,28 @@ el.mainAudio.addEventListener("timeupdate", () => {
   if (dur > 0) {
     el.seekBar.value = ((cur / dur) * 100).toFixed(2);
   }
+  if (state.videoAsset && !el.mainAudio.paused && Math.abs(el.videoPreview.currentTime - cur) > 0.18) {
+    el.videoPreview.currentTime = cur;
+  }
   highlightActiveCue(cur * 1000);
 });
 
 el.seekBar.addEventListener("input", () => {
   if (el.mainAudio.duration > 0) {
-    el.mainAudio.currentTime = (Number(el.seekBar.value) / 100) * el.mainAudio.duration;
+    const t = (Number(el.seekBar.value) / 100) * el.mainAudio.duration;
+    el.mainAudio.currentTime = t;
+    if (state.videoAsset) el.videoPreview.currentTime = t;
   }
 });
 
 function highlightActiveCue(curMs) {
-  if (!state.cues.length) return;
+  if (!state.cues.length) {
+    el.videoOverlayCaption.textContent = "";
+    return;
+  }
   const match = state.cues.find((c) => curMs >= c.start_ms && curMs <= c.end_ms);
   const newIdx = match ? match.index : null;
+  el.videoOverlayCaption.textContent = match ? match.text : "";
   if (newIdx === state.activeCueIdx) return;
   state.activeCueIdx = newIdx;
   document.querySelectorAll(".cue-row.active-cue").forEach((r) => r.classList.remove("active-cue"));

@@ -26,7 +26,12 @@ Compared to a sequential Colab notebook loop (`await asyncio.sleep(1)` per chunk
 - **Interactive Cue Editor**: drag-and-drop upload, paste raw SRT or plain Telugu lines, inline editing, per-cue voice override (`Auto` / `F` / `M`), search filter, and instant **▶ Stream** per cue
 - **Built-in Demo**: includes `samples/What_is_Linux_GI_Ventures_te.srt` (135 Telugu cues, ~8m40s)
 - **Prosody Controls**: speaking rate, pitch, volume, parallel workers, and ZWNJ normalization
-- **Clean Exports**: download MP3, download both voices as ZIP, or export cleaned SRT
+- **Exact Video Upload & Duration Sync**: upload `.mp4`, `.mov`, `.mkv`, `.webm`, `.m4v`, or `.avi` (or type a custom `MM:SS.mmm` target length) to auto-detect exact duration, resolution, and fps via `ffmpeg`
+- **Match SRT Length**: proportionally scale all SRT timestamps to fit the uploaded video or custom duration (`POST /api/scale-srt`) with zero overlaps
+- **Sample-Accurate Slot Fitting & Audit**: `atempo` tempo fitting (strict or gap-aware) + exact silence padding/trimming locked to `target_duration_ms`, plus a live **Exact Sync Audit** banner (`Target`, `Output Audio`, `Δ ms`, fitted cues)
+- **Instant MP4 Video Muxing**: stream-copy (`-c:v copy`) the synced Telugu voiceover directly into the uploaded video with optional ducked original background audio (`0%–50%`)
+- **Synced Video Preview Player**: live muted video preview synced with Telugu playback, live overlaid captions, and instant Male/Female A/B switching
+- **Clean Exports**: download MP3, **Synced SRT**, **Muxed MP4**, or full **Bundle ZIP**
 
 ## Quick Start
 
@@ -55,8 +60,15 @@ pytest -q
 - `POST /api/jobs` — start concurrent batch synthesis job
 - `GET /api/jobs/{job_id}/events` — SSE live progress & telemetry stream
 - `GET /api/jobs/{job_id}/chunk/{index}` — early playback for finished chunks
+- `POST /api/upload-video` — stream upload video and probe exact duration, resolution & fps
+- `GET /api/videos/{video_id}` — stream uploaded video preview
+- `DELETE /api/videos/{video_id}` — remove uploaded video
+- `POST /api/scale-srt` — proportionally scale SRT cues to exact target duration
 - `GET /api/jobs/{job_id}/audio` — stream or download final MP3
-- `GET /api/jobs/{job_id}/bundle` — download Male + Female ZIP archive
+- `GET /api/jobs/{job_id}/video` — stream or download muxed MP4 with synced Telugu audio
+- `GET /api/jobs/{job_id}/synced-srt` — download exact-duration verified SRT
+- `GET /api/jobs/{job_id}/sync-report` — inspect exact per-cue duration & tempo fit audit
+- `GET /api/jobs/{job_id}/bundle` — download MP3 + muxed MP4 + synced SRT ZIP archive
 - `POST /api/export-srt` — export edited/cleaned SRT
 - `DELETE /api/cache` — clear local TTS cache
 

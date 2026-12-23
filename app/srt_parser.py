@@ -293,3 +293,86 @@ def summarize_cues(cues: List[Cue]) -> dict:
 def parse_srt_summary(content: str, *, normalize_zwnj: bool = True) -> Tuple[List[Cue], dict]:
     cues = parse_srt(content, normalize_zwnj=normalize_zwnj)
     return cues, summarize_cues(cues)
+
+
+def format_duration_precise(ms: int) -> str:
+    """Format milliseconds as HH:MM:SS.mmm (or MM:SS.mmm under 1 hour)."""
+    ms = max(0, int(round(ms)))
+    hrs, rem = divmod(ms, 3_600_000)
+    mins, rem = divmod(rem, 60_000)
+    secs, millis = divmod(rem, 1_000)
+    if hrs:
+        return f"{hrs:02d}:{mins:02d}:{secs:02d}.{millis:03d}"
+    return f"{mins:02d}:{secs:02d}.{millis:03d}"
+
+
+def parse_duration_string(raw: str) -> int | None:
+    """Parse duration like '08:40', '08:40.500', '00:08:40,250', or '520.5' into milliseconds."""
+    s = (raw or "").strip().replace(",", ".")
+    if not s:
+        return None
+    parts = s.split(":")
+    try:
+        if len(parts) == 1:
+            sec = float(parts[0])
+            return max(0, int(round(sec * 1000)))
+        if len(parts) == 2:
+            m, sec = int(parts[0]), float(parts[1])
+            return max(0, int(round((m * 60 + sec) * 1000)))
+        if len(parts) == 3:
+            h, m, sec = int(parts[0]), int(parts[1]), float(parts[2])
+            return max(0, int(round((h * 3600 + m * 60 + sec) * 1000)))
+    except ValueError:
+        return None
+    return None
+
+
+def scale_cues_to_duration(
+    cues: List[Cue],
+    target_duration_ms: int,
+    *,
+    preserve_lead_in: bool = True,
+) -> List[Cue]:
+    """Proportionally scale cue timestamps so the SRT spans the target video/custom duration.
+
+    Guarantees non-negative, non-overlapping timestamps strictly within [0, target_duration_ms].
+    """
+    if not cues or target_duration_ms <= 0:
+        return cues
+
+    src_start = cues[0].start_ms if preserve_lead_in else 0
+    src_end = max(c.end_ms for c in cues)
+    if src_end <= 0:
+        return cues
+
+    # If preserving lead-in and lead-in is already >= target, fall back to full proportional scale
+    if preserve_lead_in and src_start < target_duration_ms and src_end > src_start:
+        src_span = src_end - src_start
+        dst_span = max(1, target_duration_ms - src_start)
+        scaled: List[Cue] = []
+        for c in cues:
+            ns = src_start + int(round(((c.start_ms - src_start) / src_span) * dst_span))
+            ne = src_start + int(round(((c.end_ms - src_start) / src_span) * dst_span))
+            ne = max(ns + 120, ne)
+            scaled.append(Cue(index=c.index, start_ms=ns, end_ms=ne, text=c.text, voice=c.voice))
+    else:
+        ratio = target_duration_ms / src_end
+        scaled = []
+        for c in cues:
+            ns = int(round(c.start_ms * ratio))
+            ne = int(round(c.end_ms * ratio))
+            ne = max(ns + 120, ne)
+            scaled.append(Cue(index=c.index, start_ms=ns, end_ms=ne, text=c.text, voice=c.voice))
+
+    # Clamp & enforce monotonic non-overlapping bounds
+    for i, c in enumerate(scaled):
+        c.start_ms = max(0, min(c.start_ms, max(0, target_duration_ms - 100)))
+        c.end_ms = max(c.start_ms + 80, min(c.end_ms, target_duration_ms))
+        if i > 0 and c.start_ms < scaled[i - 1].end_ms:
+            c.start_ms = scaled[i - 1].end_ms
+            c.end_ms = max(c.start_ms + 50, min(c.end_ms, target_duration_ms))
+            if c.start_ms > c.end_ms:
+                c.start_ms = c.end_ms
+
+    return scaled
+

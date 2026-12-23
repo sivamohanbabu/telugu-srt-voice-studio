@@ -1,4 +1,4 @@
-"""FastAPI server for SwaraSRT — Low-Latency Telugu SRT to Voice Studio."""
+"""FastAPI server for SwaraSRT — Low-Latency Telugu SRT & Video Sync Voice Studio."""
 
 from __future__ import annotations
 
@@ -20,15 +20,21 @@ from .audio_merger import (
     build_timeline_mp3,
     concat_mp3_fast,
     estimate_mp3_duration_ms,
+    fit_mp3_to_duration,
+    get_exact_duration_ms,
     get_ffmpeg_exe,
+    mux_video_with_audio,
+    probe_media_info,
 )
 from .srt_parser import (
     Cue,
     TextChunk,
     build_continuous_chunks,
     clean_subtitle_text,
-    parse_srt,
+    format_duration_precise,
+    parse_duration_string,
     parse_srt_summary,
+    scale_cues_to_duration,
     serialize_srt,
     summarize_cues,
 )
@@ -39,12 +45,16 @@ STATIC_DIR = BASE_DIR / "static"
 SAMPLES_DIR = BASE_DIR / "samples"
 CACHE_DIR = BASE_DIR / ".cache" / "tts"
 OUTPUT_DIR = BASE_DIR / "outputs"
+UPLOAD_DIR = BASE_DIR / ".cache" / "videos"
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+
+ALLOWED_VIDEO_EXTS = {".mp4", ".mov", ".mkv", ".webm", ".m4v", ".avi"}
 
 app = FastAPI(
     title="SwaraSRT — Telugu SRT to Voice Studio",
-    description="Ultra-low-latency, concurrent Telugu SRT-to-Speech generator with Male & Female neural voices.",
-    version="1.0.0",
+    description="Ultra-low-latency, concurrent Telugu SRT-to-Speech generator with exact video/SRT duration sync.",
+    version="1.1.0",
 )
 
 app.add_middleware(
@@ -57,7 +67,33 @@ app.add_middleware(
 engine = TTSEngine(cache_dir=CACHE_DIR)
 
 
-# ---------- In-memory job registry (MVP) ----------
+# ---------- In-memory registries (MVP) ----------
+
+class VideoAsset:
+    def __init__(self, video_id: str, filename: str, path: Path, info: dict, size_bytes: int) -> None:
+        self.video_id = video_id
+        self.filename = filename
+        self.path = path
+        self.info = info
+        self.size_bytes = size_bytes
+
+    def to_dict(self) -> dict:
+        return {
+            "video_id": self.video_id,
+            "filename": self.filename,
+            "duration_ms": self.info.get("duration_ms", 0),
+            "duration_formatted": format_duration_precise(self.info.get("duration_ms", 0)),
+            "width": self.info.get("width"),
+            "height": self.info.get("height"),
+            "fps": self.info.get("fps"),
+            "has_audio": self.info.get("has_audio", False),
+            "size_bytes": self.size_bytes,
+            "preview_url": f"/api/videos/{self.video_id}",
+        }
+
+
+VIDEOS: Dict[str, VideoAsset] = {}
+
 
 class JobState:
     def __init__(self, job_id: str, total_chunks: int, voice: str, mode: str, title: str) -> None:
@@ -65,7 +101,7 @@ class JobState:
         self.title = title
         self.voice = voice
         self.mode = mode
-        self.status: Literal["queued", "running", "merging", "done", "error"] = "queued"
+        self.status: Literal["queued", "running", "merging", "muxing", "done", "error"] = "queued"
         self.total_chunks = total_chunks
         self.completed_chunks = 0
         self.cache_hits = 0
@@ -73,7 +109,10 @@ class JobState:
         self.started_at = time.perf_counter()
         self.first_audio_ms: Optional[float] = None
         self.finished_ms: Optional[float] = None
-        self.output_files: Dict[str, Path] = {}  # voice_id -> merged mp3 path
+        self.output_files: Dict[str, Path] = {}
+        self.muxed_videos: Dict[str, Path] = {}
+        self.synced_srt_path: Optional[Path] = None
+        self.sync_reports: Dict[str, dict] = {}
         self.chunk_files: Dict[int, Path] = {}
         self.chunk_timings: List[dict] = []
         self.error: Optional[str] = None
@@ -95,12 +134,33 @@ class JobState:
             if self.completed_chunks > 0
             else 0.0
         )
-        primary_path = next(iter(self.output_files.values()), None)
-        audio_duration_ms = (
-            estimate_mp3_duration_ms(primary_path)
-            if primary_path and primary_path.exists()
-            else 0
+        primary_report = self.sync_reports.get(self.voice) or next(
+            iter(self.sync_reports.values()), None
         )
+        primary_path = self.output_files.get(self.voice) or next(
+            iter(self.output_files.values()), None
+        )
+        if primary_report and primary_report.get("output_duration_ms"):
+            audio_duration_ms = primary_report["output_duration_ms"]
+        else:
+            audio_duration_ms = (
+                estimate_mp3_duration_ms(primary_path)
+                if primary_path and primary_path.exists()
+                else 0
+            )
+
+        compact_report = None
+        if primary_report:
+            compact_report = {
+                k: v for k, v in primary_report.items() if k != "synced_cues"
+            }
+            compact_report["target_formatted"] = format_duration_precise(
+                primary_report.get("target_duration_ms", 0)
+            )
+            compact_report["output_formatted"] = format_duration_precise(
+                primary_report.get("output_duration_ms", 0)
+            )
+
         return {
             "job_id": self.job_id,
             "title": self.title,
@@ -119,6 +179,9 @@ class JobState:
             "first_chunk_ready": 0 in self.chunk_files,
             "ready_chunk_indices": sorted(self.chunk_files.keys()),
             "output_voices": list(self.output_files.keys()),
+            "muxed_voices": list(self.muxed_videos.keys()),
+            "has_synced_srt": bool(self.synced_srt_path and self.synced_srt_path.exists()),
+            "sync_report": compact_report,
             "error": self.error,
         }
 
@@ -153,6 +216,13 @@ class ParseTextRequest(BaseModel):
     normalize_zwnj: bool = True
 
 
+class ScaleSrtRequest(BaseModel):
+    cues: List[CuePayload]
+    target_duration_ms: Optional[int] = Field(default=None, ge=500)
+    target_duration_str: Optional[str] = None
+    preserve_lead_in: bool = True
+
+
 class SynthesizeRequest(BaseModel):
     title: str = "telugu_audio"
     cues: List[CuePayload]
@@ -166,6 +236,14 @@ class SynthesizeRequest(BaseModel):
     max_chars_per_chunk: int = Field(default=850, ge=250, le=2000)
     normalize_zwnj: bool = True
     auto_fit_tempo: bool = True
+    strict_slot: bool = False
+    fit_short_cues: bool = False
+    max_tempo: float = Field(default=1.75, ge=1.1, le=2.8)
+    video_id: Optional[str] = None
+    target_duration_ms: Optional[int] = Field(default=None, ge=500)
+    scale_srt_to_target: bool = False
+    mux_video: bool = True
+    bg_audio_volume: float = Field(default=0.0, ge=0.0, le=1.0)
 
 
 class StreamCueRequest(BaseModel):
@@ -220,6 +298,7 @@ async def health() -> dict:
         "ffmpeg_available": get_ffmpeg_exe() is not None,
         "voices": len(TELUGU_VOICES),
         "cache": engine.cache_stats(),
+        "uploaded_videos": len(VIDEOS),
     }
 
 
@@ -227,6 +306,121 @@ async def health() -> dict:
 async def list_voices() -> dict:
     return {"voices": TELUGU_VOICES}
 
+
+# ---------- Video Upload & Exact Duration Sync ----------
+
+@app.post("/api/upload-video")
+async def upload_video(file: UploadFile = File(...)) -> dict:
+    """Stream uploaded video to disk and calculate exact duration, resolution, and fps."""
+    orig_name = file.filename or "video.mp4"
+    ext = Path(orig_name).suffix.lower() or ".mp4"
+    if ext not in ALLOWED_VIDEO_EXTS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported video format '{ext}'. Supported: {', '.join(sorted(ALLOWED_VIDEO_EXTS))}",
+        )
+
+    video_id = uuid.uuid4().hex[:12]
+    dest_path = UPLOAD_DIR / f"{video_id}{ext}"
+    total_bytes = 0
+
+    with open(dest_path, "wb") as out:
+        while True:
+            chunk = await file.read(2 * 1024 * 1024)  # 2 MB stream chunks
+            if not chunk:
+                break
+            out.write(chunk)
+            total_bytes += len(chunk)
+
+    if total_bytes < 1024:
+        dest_path.unlink(missing_ok=True)
+        raise HTTPException(status_code=400, detail="Uploaded video file is empty or invalid.")
+
+    info = await asyncio.to_thread(probe_media_info, dest_path)
+    if info["duration_ms"] <= 0:
+        dest_path.unlink(missing_ok=True)
+        raise HTTPException(
+            status_code=400,
+            detail="Could not determine video duration. Ensure the file is a valid video.",
+        )
+
+    asset = VideoAsset(
+        video_id=video_id,
+        filename=orig_name,
+        path=dest_path,
+        info=info,
+        size_bytes=total_bytes,
+    )
+    VIDEOS[video_id] = asset
+    return asset.to_dict()
+
+
+@app.get("/api/videos/{video_id}")
+async def serve_video(video_id: str) -> FileResponse:
+    asset = VIDEOS.get(video_id)
+    if not asset or not asset.path.exists():
+        raise HTTPException(status_code=404, detail="Video not found.")
+    media_map = {
+        ".mp4": "video/mp4",
+        ".m4v": "video/mp4",
+        ".webm": "video/webm",
+        ".mov": "video/quicktime",
+        ".mkv": "video/x-matroska",
+        ".avi": "video/x-msvideo",
+    }
+    mt = media_map.get(asset.path.suffix.lower(), "video/mp4")
+    return FileResponse(asset.path, media_type=mt, filename=asset.filename)
+
+
+@app.delete("/api/videos/{video_id}")
+async def delete_video(video_id: str) -> dict:
+    asset = VIDEOS.pop(video_id, None)
+    if asset and asset.path.exists():
+        try:
+            asset.path.unlink()
+        except OSError:
+            pass
+    return {"deleted": bool(asset)}
+
+
+@app.post("/api/scale-srt")
+async def api_scale_srt(req: ScaleSrtRequest) -> dict:
+    """Proportionally scale SRT cue timestamps to match exact video or custom target duration."""
+    target_ms = req.target_duration_ms
+    if not target_ms and req.target_duration_str:
+        target_ms = parse_duration_string(req.target_duration_str)
+    if not target_ms or target_ms < 500:
+        raise HTTPException(status_code=400, detail="Provide a valid target duration (at least 0.5s).")
+
+    cues = [
+        Cue(
+            index=c.index,
+            start_ms=c.start_ms,
+            end_ms=max(c.start_ms, c.end_ms),
+            text=c.text,
+            voice=c.voice,
+        )
+        for c in req.cues
+    ]
+    if not cues:
+        raise HTTPException(status_code=400, detail="No cues to scale.")
+
+    scaled = scale_cues_to_duration(
+        cues,
+        target_ms,
+        preserve_lead_in=req.preserve_lead_in,
+    )
+    summary = summarize_cues(scaled)
+    summary["duration_precise"] = format_duration_precise(summary["duration_ms"])
+    return {
+        "target_duration_ms": target_ms,
+        "target_formatted": format_duration_precise(target_ms),
+        "summary": summary,
+        "cues": [c.to_dict() for c in scaled],
+    }
+
+
+# ---------- SRT Parsing & Export ----------
 
 @app.post("/api/parse-srt")
 async def api_parse_srt(
@@ -242,6 +436,7 @@ async def api_parse_srt(
     cues, summary = parse_srt_summary(content, normalize_zwnj=normalize_zwnj)
     if not cues:
         raise HTTPException(status_code=400, detail="No valid subtitle cues found in the SRT file.")
+    summary["duration_precise"] = format_duration_precise(summary["duration_ms"])
     return {
         "filename": file.filename or "uploaded.srt",
         "summary": summary,
@@ -253,7 +448,6 @@ async def api_parse_srt(
 async def api_parse_text(req: ParseTextRequest) -> dict:
     cues, summary = parse_srt_summary(req.content, normalize_zwnj=req.normalize_zwnj)
     if not cues:
-        # Fallback: treat plain Telugu text lines as sequential cues (~4s each)
         lines = [
             clean_subtitle_text(ln, normalize_zwnj=req.normalize_zwnj)
             for ln in req.content.splitlines()
@@ -269,6 +463,7 @@ async def api_parse_text(req: ParseTextRequest) -> dict:
             cursor += est_ms + 300
         summary = summarize_cues(cues)
 
+    summary["duration_precise"] = format_duration_precise(summary["duration_ms"])
     return {
         "filename": "pasted_script.srt",
         "summary": summary,
@@ -283,6 +478,7 @@ async def api_demo_srt(normalize_zwnj: bool = Query(default=True)) -> dict:
         raise HTTPException(status_code=404, detail="Demo SRT file not found.")
     content = demo_path.read_text(encoding="utf-8-sig")
     cues, summary = parse_srt_summary(content, normalize_zwnj=normalize_zwnj)
+    summary["duration_precise"] = format_duration_precise(summary["duration_ms"])
     return {
         "filename": demo_path.name,
         "summary": summary,
@@ -304,6 +500,8 @@ async def api_export_srt(req: ExportSrtRequest) -> Response:
     )
 
 
+# ---------- Instant Audition & Streaming ----------
+
 @app.get("/api/preview")
 async def preview_voice(
     voice: str = Query(default="te-IN-ShrutiNeural"),
@@ -311,7 +509,6 @@ async def preview_voice(
     pitch_hz: int = Query(default=0, ge=-40, le=40),
     volume_percent: int = Query(default=0, ge=-40, le=40),
 ) -> StreamingResponse:
-    """Instant voice audition sample (streams directly & caches)."""
     voice_meta = next((v for v in TELUGU_VOICES if v["id"] == voice), TELUGU_VOICES[0])
     return StreamingResponse(
         engine.stream_audio_bytes(
@@ -328,7 +525,6 @@ async def preview_voice(
 
 @app.post("/api/stream-cue")
 async def stream_cue(req: StreamCueRequest) -> StreamingResponse:
-    """Ultra-low-latency streaming audio for a single cue or custom Telugu snippet."""
     cleaned = clean_subtitle_text(req.text, normalize_zwnj=req.normalize_zwnj)
     if not cleaned:
         raise HTTPException(status_code=400, detail="Text is empty.")
@@ -346,9 +542,10 @@ async def stream_cue(req: StreamCueRequest) -> StreamingResponse:
     )
 
 
+# ---------- Concurrent Synthesis & Exact Sync Jobs ----------
+
 @app.post("/api/jobs")
 async def create_job(req: SynthesizeRequest) -> dict:
-    """Start an asynchronous concurrent TTS synthesis job and return job metadata."""
     cues: List[Cue] = []
     for c in req.cues:
         cleaned = clean_subtitle_text(c.text, normalize_zwnj=req.normalize_zwnj)
@@ -368,10 +565,17 @@ async def create_job(req: SynthesizeRequest) -> dict:
     if not cues:
         raise HTTPException(status_code=400, detail="No non-empty cues to synthesize.")
 
+    video_asset = VIDEOS.get(req.video_id) if req.video_id else None
+    locked_target_ms: Optional[int] = req.target_duration_ms
+    if not locked_target_ms and video_asset:
+        locked_target_ms = video_asset.info.get("duration_ms") or None
+
+    if req.scale_srt_to_target and locked_target_ms:
+        cues = scale_cues_to_duration(cues, locked_target_ms, preserve_lead_in=True)
+
     primary_voice = req.voice if req.voice in VOICE_IDS else TELUGU_VOICES[0]["id"]
     target_voices = [v["id"] for v in TELUGU_VOICES] if req.dual_voice else [primary_voice]
 
-    # Build chunk plans per target voice
     plans: Dict[str, List[TextChunk]] = {}
     total_chunks = 0
     for vid in target_voices:
@@ -401,7 +605,12 @@ async def create_job(req: SynthesizeRequest) -> dict:
         try:
             for vid in target_voices:
                 chunks = plans[vid]
-                # Store voice results in order
+                chunk_text_map = {ch.chunk_index: ch.text for ch in chunks}
+                chunk_idx_map = {
+                    ch.chunk_index: (ch.cue_indices[0] if ch.cue_indices else ch.chunk_index + 1)
+                    for ch in chunks
+                }
+
                 def on_done(res, _done_count, _total_count, _vid=vid) -> None:
                     job.completed_chunks += 1
                     if res.cache_hit:
@@ -409,7 +618,6 @@ async def create_job(req: SynthesizeRequest) -> dict:
                     job.total_bytes += res.size_bytes
                     if job.first_audio_ms is None:
                         job.first_audio_ms = (time.perf_counter() - job.started_at) * 1000.0
-                    # Expose chunk audio immediately for primary voice
                     if _vid == primary_voice:
                         job.chunk_files[res.chunk_index] = res.path
                     job.chunk_timings.append(
@@ -452,19 +660,99 @@ async def create_job(req: SynthesizeRequest) -> dict:
                 out_path = OUTPUT_DIR / f"{job_id}_{safe_title}_{voice_tag}.mp3"
 
                 if req.mode == "timeline":
-                    segs = [(r.start_ms, r.end_ms, r.path) for r in results]
-                    await build_timeline_mp3(
+                    segs = [
+                        {
+                            "index": chunk_idx_map.get(r.chunk_index, r.chunk_index + 1),
+                            "start_ms": r.start_ms,
+                            "end_ms": r.end_ms,
+                            "path": r.path,
+                            "text": chunk_text_map.get(r.chunk_index, ""),
+                            "voice": r.voice,
+                        }
+                        for r in results
+                    ]
+                    _, report = await build_timeline_mp3(
                         segs,
                         out_path,
                         auto_fit_tempo=req.auto_fit_tempo,
+                        fit_short_cues=req.fit_short_cues,
+                        strict_slot=req.strict_slot,
+                        max_tempo=req.max_tempo,
+                        target_duration_ms=locked_target_ms,
                     )
                 else:
-                    await asyncio.to_thread(
-                        concat_mp3_fast,
-                        [r.path for r in results],
-                        out_path,
-                    )
+                    if locked_target_ms:
+                        raw_out = OUTPUT_DIR / f"{job_id}_{safe_title}_{voice_tag}_raw.mp3"
+                        await asyncio.to_thread(
+                            concat_mp3_fast,
+                            [r.path for r in results],
+                            raw_out,
+                        )
+                        _, report = await fit_mp3_to_duration(
+                            raw_out,
+                            out_path,
+                            locked_target_ms,
+                            max_tempo=req.max_tempo,
+                        )
+                        raw_out.unlink(missing_ok=True)
+                    else:
+                        await asyncio.to_thread(
+                            concat_mp3_fast,
+                            [r.path for r in results],
+                            out_path,
+                        )
+                        exact_ms = await asyncio.to_thread(get_exact_duration_ms, out_path)
+                        srt_end = max(c.end_ms for c in cues)
+                        report = {
+                            "target_duration_ms": srt_end,
+                            "output_duration_ms": exact_ms,
+                            "drift_ms": exact_ms - srt_end,
+                            "global_tempo": 1.0,
+                            "cues_fitted": 0,
+                            "cues_overflow": 0,
+                            "synced_cues": [],
+                        }
+
                 job.output_files[vid] = out_path
+                job.sync_reports[vid] = report
+
+                # Save synced SRT matched to primary voice exact timeline
+                if vid == primary_voice:
+                    srt_out = OUTPUT_DIR / f"{job_id}_{safe_title}_synced.srt"
+                    if report.get("synced_cues"):
+                        synced_objs = [
+                            Cue(
+                                index=sc["index"],
+                                start_ms=sc["start_ms"],
+                                end_ms=sc["end_ms"],
+                                text=sc["text"],
+                                voice=sc.get("voice"),
+                            )
+                            for sc in report["synced_cues"]
+                        ]
+                    elif report.get("output_duration_ms"):
+                        synced_objs = scale_cues_to_duration(
+                            cues, report["output_duration_ms"], preserve_lead_in=True
+                        )
+                    else:
+                        synced_objs = cues
+                    srt_out.write_text(serialize_srt(synced_objs), encoding="utf-8")
+                    job.synced_srt_path = srt_out
+
+                # Instant stream-copy muxing with uploaded video if requested
+                if req.mux_video and video_asset and video_asset.path.exists():
+                    job.status = "muxing"
+                    job.publish("progress", job.snapshot())
+                    mp4_out = OUTPUT_DIR / f"{job_id}_{safe_title}_{voice_tag}_synced.mp4"
+                    await mux_video_with_audio(
+                        video_asset.path,
+                        out_path,
+                        mp4_out,
+                        bg_volume=req.bg_audio_volume,
+                        target_duration_ms=locked_target_ms,
+                    )
+                    job.muxed_videos[vid] = mp4_out
+
                 job.status = "running"
 
             job.finished_ms = (time.perf_counter() - job.started_at) * 1000.0
@@ -484,6 +772,7 @@ async def create_job(req: SynthesizeRequest) -> dict:
         "total_chunks": total_chunks,
         "target_voices": target_voices,
         "mode": req.mode,
+        "target_duration_ms": locked_target_ms,
     }
 
 
@@ -497,7 +786,6 @@ async def get_job(job_id: str) -> dict:
 
 @app.get("/api/jobs/{job_id}/events")
 async def stream_job_events(job_id: str) -> StreamingResponse:
-    """Server-Sent Events stream pushing real-time chunk progress & latency metrics."""
     job = JOBS.get(job_id)
     if not job:
         raise HTTPException(status_code=404, detail="Job not found.")
@@ -506,9 +794,10 @@ async def stream_job_events(job_id: str) -> StreamingResponse:
     job.subscribers.append(queue)
 
     async def event_gen():
-        # Push current snapshot immediately
         snap = job.snapshot()
-        init_event = "done" if snap["status"] == "done" else ("error" if snap["status"] == "error" else "progress")
+        init_event = (
+            "done" if snap["status"] == "done" else ("error" if snap["status"] == "error" else "progress")
+        )
         yield f"event: {init_event}\ndata: {json.dumps(snap, ensure_ascii=False)}\n\n"
         if snap["status"] in ("done", "error"):
             return
@@ -520,7 +809,6 @@ async def stream_job_events(job_id: str) -> StreamingResponse:
                     if msg.startswith("event: done") or msg.startswith("event: error"):
                         break
                 except asyncio.TimeoutError:
-                    # Keep-alive heartbeat
                     yield ": ping\n\n"
         finally:
             if queue in job.subscribers:
@@ -539,7 +827,6 @@ async def stream_job_events(job_id: str) -> StreamingResponse:
 
 @app.get("/api/jobs/{job_id}/chunk/{chunk_index}")
 async def get_job_chunk(job_id: str, chunk_index: int) -> FileResponse:
-    """Serve an individual synthesized chunk immediately while the rest of the job runs."""
     job = JOBS.get(job_id)
     if not job:
         raise HTTPException(status_code=404, detail="Job not found.")
@@ -568,30 +855,81 @@ async def get_job_audio(
 
     voice_tag = "female" if "Shruti" in vid else "male"
     dl_name = f"{job.title}_{voice_tag}.mp3"
-    headers = {}
-    if download:
-        headers["Content-Disposition"] = f'attachment; filename="{dl_name}"'
+    headers = {"Content-Disposition": f'attachment; filename="{dl_name}"'} if download else {}
     return FileResponse(path, media_type="audio/mpeg", filename=dl_name, headers=headers)
 
 
-@app.get("/api/jobs/{job_id}/bundle")
-async def download_job_bundle(job_id: str) -> FileResponse:
-    """Download both Male & Female MP3 tracks packaged in a ZIP archive."""
+@app.get("/api/jobs/{job_id}/video")
+async def get_job_video(
+    job_id: str,
+    voice: Optional[str] = Query(default=None),
+    download: bool = Query(default=False),
+) -> FileResponse:
     job = JOBS.get(job_id)
     if not job or job.status != "done":
         raise HTTPException(status_code=404, detail="Completed job not found.")
 
-    zip_path = OUTPUT_DIR / f"{job_id}_{job.title}_voices.zip"
+    vid = voice if (voice and voice in job.muxed_videos) else job.voice
+    path = job.muxed_videos.get(vid) or next(iter(job.muxed_videos.values()), None)
+    if not path or not path.exists():
+        raise HTTPException(status_code=404, detail="Muxed video not available for this job.")
+
+    voice_tag = "female" if "Shruti" in vid else "male"
+    dl_name = f"{job.title}_{voice_tag}_synced.mp4"
+    headers = {"Content-Disposition": f'attachment; filename="{dl_name}"'} if download else {}
+    return FileResponse(path, media_type="video/mp4", filename=dl_name, headers=headers)
+
+
+@app.get("/api/jobs/{job_id}/synced-srt")
+async def get_synced_srt(job_id: str) -> FileResponse:
+    job = JOBS.get(job_id)
+    if not job or job.status != "done":
+        raise HTTPException(status_code=404, detail="Completed job not found.")
+    if not job.synced_srt_path or not job.synced_srt_path.exists():
+        raise HTTPException(status_code=404, detail="Synced SRT not found.")
+    return FileResponse(
+        job.synced_srt_path,
+        media_type="text/plain; charset=utf-8",
+        filename=f"{job.title}_synced.srt",
+        headers={"Content-Disposition": f'attachment; filename="{job.title}_synced.srt"'},
+    )
+
+
+@app.get("/api/jobs/{job_id}/sync-report")
+async def get_sync_report(job_id: str, voice: Optional[str] = Query(default=None)) -> dict:
+    job = JOBS.get(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found.")
+    vid = voice if (voice and voice in job.sync_reports) else job.voice
+    rep = job.sync_reports.get(vid) or next(iter(job.sync_reports.values()), None)
+    if not rep:
+        return {"job_id": job_id, "sync_report": None}
+    return {"job_id": job_id, "voice": vid, "sync_report": rep}
+
+
+@app.get("/api/jobs/{job_id}/bundle")
+async def download_job_bundle(job_id: str) -> FileResponse:
+    job = JOBS.get(job_id)
+    if not job or job.status != "done":
+        raise HTTPException(status_code=404, detail="Completed job not found.")
+
+    zip_path = OUTPUT_DIR / f"{job_id}_{job.title}_bundle.zip"
     if not zip_path.exists():
         with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_STORED) as zf:
             for vid, p in job.output_files.items():
                 if p.exists():
                     tag = "female_Shruti" if "Shruti" in vid else "male_Mohan"
                     zf.write(p, arcname=f"{job.title}_{tag}.mp3")
+            for vid, vp in job.muxed_videos.items():
+                if vp.exists():
+                    tag = "female_Shruti" if "Shruti" in vid else "male_Mohan"
+                    zf.write(vp, arcname=f"{job.title}_{tag}_synced.mp4")
+            if job.synced_srt_path and job.synced_srt_path.exists():
+                zf.write(job.synced_srt_path, arcname=f"{job.title}_synced.srt")
     return FileResponse(
         zip_path,
         media_type="application/zip",
-        filename=f"{job.title}_male_and_female.zip",
+        filename=f"{job.title}_synced_bundle.zip",
     )
 
 

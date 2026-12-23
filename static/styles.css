@@ -646,6 +646,149 @@ input[type="range"] {
   flex-wrap: wrap;
 }
 
+/* Video Sync Bar */
+.video-sync-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding: 12px 18px;
+  border-radius: var(--radius);
+  background: var(--surface);
+  border: 1px solid rgba(20, 184, 166, 0.32);
+  transition: border-color 0.16s, background 0.16s;
+}
+
+.video-sync-bar.dragover {
+  border-color: var(--teal);
+  background: rgba(20, 184, 166, 0.1);
+}
+
+.video-sync-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  flex: 1;
+}
+
+.drop-icon-video {
+  background: var(--teal-soft);
+  color: #5eead4;
+  font-size: 0.9rem;
+}
+
+.video-sync-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.target-input-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--bg);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  padding: 4px 8px;
+}
+
+.target-input-wrap label {
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-dim);
+}
+
+.target-input {
+  width: 96px;
+  border: none;
+  background: transparent;
+  color: #5eead4;
+  font-size: 0.8rem;
+  font-weight: 600;
+  outline: none;
+}
+
+/* Synced Video Preview */
+.video-preview-wrap {
+  position: relative;
+  background: #05070b;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  margin-bottom: 12px;
+  max-height: 300px;
+  display: flex;
+  justify-content: center;
+}
+
+.video-preview-wrap video {
+  max-width: 100%;
+  max-height: 300px;
+  display: block;
+}
+
+.video-overlay-caption {
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  bottom: 14px;
+  text-align: center;
+  font-family: "Noto Sans Telugu", "Inter", sans-serif;
+  font-size: 0.94rem;
+  font-weight: 600;
+  color: #fff;
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.92);
+  pointer-events: none;
+  padding: 4px 10px;
+  border-radius: 8px;
+  background: rgba(6, 9, 15, 0.56);
+}
+
+.video-overlay-caption:empty {
+  display: none;
+}
+
+/* Sync Accuracy Audit Banner */
+.sync-audit {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  margin-bottom: 10px;
+  border-radius: var(--radius-sm);
+  background: rgba(20, 184, 166, 0.1);
+  border: 1px solid rgba(20, 184, 166, 0.35);
+  font-size: 0.76rem;
+  color: var(--text);
+}
+
+.sync-audit.warn {
+  background: rgba(245, 158, 11, 0.1);
+  border-color: rgba(245, 158, 11, 0.4);
+}
+
+.sync-pill {
+  font-size: 0.68rem;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--teal);
+  color: #06211e;
+  letter-spacing: 0.04em;
+}
+
+.sync-audit.warn .sync-pill {
+  background: var(--amber);
+  color: #1d1302;
+}
+
 /* KPI Strip */
 .kpi-strip {
   display: grid;

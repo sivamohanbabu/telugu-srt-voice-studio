@@ -143,11 +143,45 @@
             Groups adjacent cues into natural sentence chunks synthesized in parallel for minimal latency and smooth narration.
           </p>
 
+          <div class="slider-group hidden" id="maxTempoGroup">
+            <div class="slider-label">
+              <span>Max Cue Speed-Fit</span>
+              <span class="mono" id="maxTempoVal">1.75×</span>
+            </div>
+            <input type="range" id="maxTempoSlider" min="1.2" max="2.5" step="0.05" value="1.75" />
+          </div>
+
           <label class="toggle-row hidden" id="autoFitRow">
             <input type="checkbox" id="autoFitToggle" checked />
             <span class="toggle-ui"></span>
             <span class="toggle-label">Auto-fit speed if Telugu cue overflows slot</span>
           </label>
+
+          <label class="toggle-row hidden" id="strictSlotRow">
+            <input type="checkbox" id="strictSlotToggle" />
+            <span class="toggle-ui"></span>
+            <span class="toggle-label">Strict cue end time (never spill into gaps)</span>
+          </label>
+
+          <label class="toggle-row">
+            <input type="checkbox" id="scaleSrtToggle" />
+            <span class="toggle-ui"></span>
+            <span class="toggle-label">Scale SRT timestamps to exact target length</span>
+          </label>
+
+          <label class="toggle-row" id="muxVideoRow">
+            <input type="checkbox" id="muxVideoToggle" checked />
+            <span class="toggle-ui"></span>
+            <span class="toggle-label">Mux audio into uploaded video (<code>MP4</code>)</span>
+          </label>
+
+          <div class="slider-group hidden" id="bgAudioGroup">
+            <div class="slider-label">
+              <span>Keep Original Audio Bed</span>
+              <span class="mono" id="bgAudioVal">0%</span>
+            </div>
+            <input type="range" id="bgAudioSlider" min="0" max="50" step="5" value="0" />
+          </div>
         </section>
 
         <!-- Prosody & Speed -->
@@ -233,6 +267,38 @@
           </div>
         </div>
 
+        <!-- Video Upload & Custom Target Duration Bar -->
+        <div class="video-sync-bar" id="videoSyncBar">
+          <input type="file" id="videoFileInput" accept=".mp4,.mov,.mkv,.webm,.m4v,.avi,video/*" hidden />
+          <div class="video-sync-left">
+            <div class="drop-icon drop-icon-video" aria-hidden="true">▶</div>
+            <div class="video-sync-info">
+              <div class="drop-title" id="loadedVideoTitle">
+                Optional: Upload video for exact length sync &amp; MP4 mux
+              </div>
+              <div class="drop-sub" id="loadedVideoSub">
+                Auto-detects exact duration (ms), resolution &amp; fps · or enter a custom target length →
+              </div>
+            </div>
+          </div>
+          <div class="video-sync-controls">
+            <div class="target-input-wrap" title="Exact target audio length (MM:SS.mmm or HH:MM:SS.mmm)">
+              <label for="targetDurationInput">Target</label>
+              <input
+                type="text"
+                id="targetDurationInput"
+                class="target-input mono"
+                placeholder="MM:SS.mmm"
+              />
+            </div>
+            <button class="btn-secondary btn-sm" id="browseVideoBtn" type="button">Upload Video</button>
+            <button class="btn-accent-soft btn-sm" id="scaleSrtBtn" type="button" title="Proportionally scale loaded SRT cues to match target duration">
+              Match SRT Length
+            </button>
+            <button class="btn-ghost btn-sm hidden" id="removeVideoBtn" type="button" title="Remove uploaded video">✕</button>
+          </div>
+        </div>
+
         <!-- Telemetry KPI Strip -->
         <div class="kpi-strip">
           <div class="kpi">
@@ -293,6 +359,18 @@
             <div class="chunk-map" id="chunkMap" aria-label="Chunk synthesis status"></div>
           </div>
 
+          <!-- Synced Video Preview (shown when a video is uploaded) -->
+          <div class="video-preview-wrap hidden" id="videoPreviewWrap">
+            <video id="videoPreview" playsinline muted preload="metadata"></video>
+            <div class="video-overlay-caption" id="videoOverlayCaption"></div>
+          </div>
+
+          <!-- Exact Sync Audit Banner -->
+          <div class="sync-audit hidden" id="syncAuditBanner">
+            <span class="sync-pill" id="syncAuditStatus">EXACT SYNC</span>
+            <span class="mono" id="syncAuditDetails">Target: — · Audio: — · Δ 0ms</span>
+          </div>
+
           <!-- Canvas Visualizer + Scrubber -->
           <div class="wave-wrap">
             <canvas id="waveformCanvas" height="64"></canvas>
@@ -339,8 +417,14 @@
               <a class="btn-secondary btn-sm disabled-link" id="downloadMp3Btn" href="#" download>
                 Download MP3
               </a>
+              <a class="btn-secondary btn-sm hidden" id="downloadSyncedSrtBtn" href="#" download>
+                Synced SRT
+              </a>
+              <a class="btn-accent-soft btn-sm hidden" id="downloadMp4Btn" href="#" download>
+                Muxed MP4
+              </a>
               <a class="btn-secondary btn-sm hidden" id="downloadZipBtn" href="#" download>
-                Both (ZIP)
+                Bundle ZIP
               </a>
             </div>
           </div>
