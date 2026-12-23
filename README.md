@@ -51,6 +51,19 @@ See the full engineering breakdown in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.m
 
 ![SwaraSRT Low-Latency Streaming and SHA-256 Caching](docs/images/caching-latency-flow.svg)
 
+### Step-by-Step Process (Mermaid)
+
+```mermaid
+flowchart LR
+    A["1. Select Language & Voice (10 Locales / 21 Voices)"] --> B["2. Upload SRT or Video"]
+    B --> C["3. Parse & ZWNJ Clean"]
+    C --> D["4. Parallel TTS + SHA-256 Cache"]
+    D --> E["5. Silence Trim & Elastic Sync"]
+    E --> F["6. Download MP3 / Synced SRT / Muxed MP4"]
+```
+
+For full Mermaid diagrams (SRT workflow, exact sync pipeline, Embed Audio into Video, sequence diagram, and Docker Hub pipeline), see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#4-step-by-step-process-diagrams-mermaid).
+
 ## Quick Start
 
 ```bash
