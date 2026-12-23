@@ -1797,3 +1797,115 @@ input[type="range"]::-moz-range-thumb {
   color: var(--text-muted);
   font-weight: 600;
 }
+
+/* SRT Translator Card */
+.translate-card {
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  padding: 16px;
+}
+
+.translate-top-grid {
+  display: grid;
+  grid-template-columns: 1.4fr 0.75fr 1.2fr;
+  gap: 10px;
+  align-items: end;
+  margin-bottom: 12px;
+}
+
+@media (max-width: 960px) {
+  .translate-top-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.translate-meta-col {
+  display: flex;
+  flex-direction: column;
+}
+
+.translate-terms-input {
+  width: 100%;
+  padding: 8px 10px;
+  font-size: 0.78rem;
+}
+
+.translate-targets-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+
+.translate-quick-btns {
+  display: flex;
+  gap: 6px;
+}
+
+.translate-targets-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+@media (max-width: 980px) {
+  .translate-targets-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.trans-lang-chip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg);
+  font-size: 0.74rem;
+  color: var(--text-muted);
+  cursor: pointer;
+  user-select: none;
+  transition: border-color 0.12s, background 0.12s;
+}
+
+.trans-lang-chip input {
+  accent-color: var(--blue);
+  cursor: pointer;
+}
+
+.trans-lang-chip.checked {
+  border-color: var(--blue);
+  background: var(--blue-soft);
+  color: var(--text);
+  font-weight: 600;
+}
+
+.translate-results {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+.trans-res-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--ok-bg);
+  border: 1px solid var(--ok-border);
+  font-size: 0.72rem;
+  color: var(--ok);
+  text-decoration: none;
+  font-weight: 600;
+}
+
+.trans-res-pill:hover {
+  background: #dcfce7;
+}

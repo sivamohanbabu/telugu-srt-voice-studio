@@ -28,6 +28,10 @@ const state = {
   embedAudioFile: null,
   batchItems: {},
   batchEventSource: null,
+  transFileName: "",
+  transSrtContent: "",
+  transSelectedLocales: new Set(["te-IN", "hi-IN", "ta-IN", "kn-IN"]),
+  lastTranslatedItems: [],
 };
 
 // Elements
@@ -176,6 +180,23 @@ const el = {
   batchRunBtn: document.getElementById("batchRunBtn"),
   batchSpinner: document.getElementById("batchSpinner"),
   batchRunBtnText: document.getElementById("batchRunBtnText"),
+
+  transFileInput: document.getElementById("transFileInput"),
+  transFileName: document.getElementById("transFileName"),
+  transChooseBtn: document.getElementById("transChooseBtn"),
+  transUseLoadedBtn: document.getElementById("transUseLoadedBtn"),
+  transSourceSelect: document.getElementById("transSourceSelect"),
+  transTermsInput: document.getElementById("transTermsInput"),
+  transSelectAllBtn: document.getElementById("transSelectAllBtn"),
+  transClearTargetsBtn: document.getElementById("transClearTargetsBtn"),
+  transTargetsGrid: document.getElementById("transTargetsGrid"),
+  transStatusLabel: document.getElementById("transStatusLabel"),
+  transZipBtn: document.getElementById("transZipBtn"),
+  transSendBatchBtn: document.getElementById("transSendBatchBtn"),
+  transRunBtn: document.getElementById("transRunBtn"),
+  transSpinner: document.getElementById("transSpinner"),
+  transRunBtnText: document.getElementById("transRunBtnText"),
+  transResults: document.getElementById("transResults"),
 };
 
 // ---------- Utilities ----------
@@ -319,6 +340,7 @@ async function loadVoiceCatalog() {
     el.languageSelect.value = state.locale;
     applyLocale(state.locale);
     renderBatchRows();
+    renderTranslateTargets();
   } catch {
     toast("Failed to load Indian voice catalog.");
   }
@@ -1766,6 +1788,164 @@ el.batchRunBtn.addEventListener("click", async () => {
     updateBatchSummary();
     toast(`Batch error: ${err.message}`, 4500);
   }
+});
+
+// ---------- SRT Translator (1 SRT -> All Indian SRTs) ----------
+
+function updateTranslateBtn() {
+  const ready = Boolean(state.transSrtContent) && state.transSelectedLocales.size > 0;
+  el.transRunBtn.disabled = !ready;
+  el.transStatusLabel.textContent = !state.transSrtContent
+    ? "Select a source SRT file"
+    : `${state.transSelectedLocales.size} target language${state.transSelectedLocales.size === 1 ? "" : "s"} selected`;
+}
+
+function renderTranslateTargets() {
+  if (!el.transTargetsGrid) return;
+  el.transTargetsGrid.innerHTML = "";
+  for (const lang of state.languages) {
+    const loc = lang.locale;
+    const isChecked = state.transSelectedLocales.has(loc);
+    const lbl = document.createElement("label");
+    lbl.className = `trans-lang-chip${isChecked ? " checked" : ""}`;
+    const chk = document.createElement("input");
+    chk.type = "checkbox";
+    chk.checked = isChecked;
+    chk.addEventListener("change", () => {
+      if (chk.checked) state.transSelectedLocales.add(loc);
+      else state.transSelectedLocales.delete(loc);
+      lbl.classList.toggle("checked", chk.checked);
+      updateTranslateBtn();
+    });
+    const txt = document.createElement("span");
+    txt.textContent = `${lang.name} (${loc.split("-")[0]})`;
+    lbl.append(chk, txt);
+    el.transTargetsGrid.appendChild(lbl);
+  }
+  updateTranslateBtn();
+}
+
+function serializeCuesClient(cues) {
+  const toTs = (ms) => {
+    const v = Math.max(0, Math.round(ms));
+    const h = Math.floor(v / 3600000);
+    const m = Math.floor((v % 3600000) / 60000);
+    const s = Math.floor((v % 60000) / 1000);
+    const mil = v % 1000;
+    return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")},${String(mil).padStart(3, "0")}`;
+  };
+  return cues
+    .map((c, i) => `${i + 1}\n${toTs(c.start_ms)} --> ${toTs(c.end_ms)}\n${c.text.trim()}`)
+    .join("\n\n") + "\n";
+}
+
+el.transChooseBtn.addEventListener("click", () => el.transFileInput.click());
+el.transFileInput.addEventListener("change", async (e) => {
+  const f = e.target.files?.[0];
+  if (!f) return;
+  state.transFileName = f.name;
+  state.transSrtContent = await f.text();
+  el.transFileName.textContent = f.name;
+  el.transFileName.classList.add("has-file");
+  updateTranslateBtn();
+  e.target.value = "";
+});
+
+el.transUseLoadedBtn.addEventListener("click", () => {
+  if (!state.cues.length) return toast("Load an SRT file at the top first (or click Load Demo SRT).");
+  state.transFileName = state.filename || "loaded_script.srt";
+  state.transSrtContent = serializeCuesClient(state.cues);
+  el.transFileName.textContent = `${state.transFileName} (${state.cues.length} cues)`;
+  el.transFileName.classList.add("has-file");
+  el.transSourceSelect.value = state.locale || "auto";
+  updateTranslateBtn();
+  toast(`Using loaded SRT (${state.cues.length} cues) for translation!`);
+});
+
+el.transSelectAllBtn.addEventListener("click", () => {
+  for (const lang of state.languages) state.transSelectedLocales.add(lang.locale);
+  renderTranslateTargets();
+});
+el.transClearTargetsBtn.addEventListener("click", () => {
+  state.transSelectedLocales.clear();
+  renderTranslateTargets();
+});
+
+el.transRunBtn.addEventListener("click", async () => {
+  if (!state.transSrtContent || !state.transSelectedLocales.size) return;
+  el.transRunBtn.disabled = true;
+  el.transSpinner.classList.remove("hidden");
+  el.transRunBtnText.textContent = "Translating…";
+  el.transZipBtn.classList.add("hidden");
+  el.transSendBatchBtn.classList.add("hidden");
+  el.transResults.classList.add("hidden");
+  el.transStatusLabel.textContent = `Translating into ${state.transSelectedLocales.size} language(s)…`;
+
+  try {
+    const terms = el.transTermsInput.value
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const res = await fetch("/api/translate-srt", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        title: state.transFileName || "translated",
+        srt_content: state.transSrtContent,
+        source_locale: el.transSourceSelect.value,
+        target_locales: Array.from(state.transSelectedLocales),
+        preserve_terms: terms,
+        normalize_zwnj: el.normalizeZwnjToggle.checked,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "Translation failed");
+
+    state.lastTranslatedItems = data.items || [];
+    el.transResults.innerHTML = "";
+    for (const it of state.lastTranslatedItems) {
+      const a = document.createElement("a");
+      a.className = "trans-res-pill";
+      a.href = it.download_url;
+      a.setAttribute("download", it.filename);
+      a.textContent = `↓ ${it.lang_name} (${it.cue_count} cues)`;
+      el.transResults.appendChild(a);
+    }
+    el.transResults.classList.remove("hidden");
+    el.transZipBtn.href = data.zip_url;
+    el.transZipBtn.classList.remove("hidden");
+    el.transSendBatchBtn.classList.remove("hidden");
+    el.transStatusLabel.textContent = `Done! ${data.items.length} SRTs translated in ${fmtMs(data.elapsed_ms)}`;
+    toast(`Translated into ${data.items.length} Indian SRTs in ${fmtMs(data.elapsed_ms)}!`);
+  } catch (err) {
+    el.transStatusLabel.textContent = `Error: ${err.message}`;
+    toast(`Translation error: ${err.message}`, 4500);
+  } finally {
+    el.transSpinner.classList.add("hidden");
+    el.transRunBtnText.textContent = "Translate to Selected Languages";
+    updateTranslateBtn();
+  }
+});
+
+el.transSendBatchBtn.addEventListener("click", () => {
+  if (!state.lastTranslatedItems.length) return;
+  for (const it of state.lastTranslatedItems) {
+    if (!state.batchItems[it.locale]) {
+      const lv = getLocaleVoices(it.locale);
+      state.batchItems[it.locale] = {
+        locale: it.locale,
+        voice: lv[0]?.id || "",
+        dualVoice: false,
+        fileName: "",
+        srtContent: "",
+      };
+    }
+    state.batchItems[it.locale].fileName = it.filename;
+    state.batchItems[it.locale].srtContent = it.srt_content;
+  }
+  renderBatchRows();
+  document.getElementById("batchCard")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  toast(`Loaded ${state.lastTranslatedItems.length} translated SRTs into Multi-Language Batch Studio!`);
 });
 
 // Init

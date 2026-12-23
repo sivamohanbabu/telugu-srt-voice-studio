@@ -10,7 +10,7 @@
     href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Noto+Sans+Telugu:wght@400;500;600;700&display=swap"
     rel="stylesheet"
   />
-  <link rel="stylesheet" href="/static/styles.css?v=2.2" />
+  <link rel="stylesheet" href="/static/styles.css?v=2.3" />
 </head>
 <body>
   <div class="app-shell">
@@ -429,6 +429,86 @@
           </div>
         </section>
 
+        <!-- SRT Translator (1 SRT -> All Indian SRTs) -->
+        <section class="translate-card" id="translateCard">
+          <div class="embed-header">
+            <div>
+              <h2>SRT Translator (1 SRT → All Indian Languages)</h2>
+              <p class="embed-sub">Translate one source <code>.srt</code> into multiple Indian language <code>.srt</code> files with exact timestamps preserved, tech terms locked, and one-click send to Batch Audio Studio.</p>
+            </div>
+            <span class="badge">Timestamp-Safe · Cached</span>
+          </div>
+
+          <div class="translate-top-grid">
+            <div class="embed-picker">
+              <input type="file" id="transFileInput" accept=".srt,.txt" hidden />
+              <div class="embed-picker-label">Source SRT File</div>
+              <div class="embed-file-row">
+                <span class="embed-file-name" id="transFileName">No source SRT selected</span>
+                <button class="btn-secondary btn-sm" id="transChooseBtn" type="button">Choose SRT</button>
+                <button class="btn-ghost btn-sm" id="transUseLoadedBtn" type="button" title="Use the SRT currently loaded at the top of the studio">Use Loaded SRT</button>
+              </div>
+            </div>
+
+            <div class="translate-meta-col">
+              <label class="select-label" for="transSourceSelect">Source Language</label>
+              <select id="transSourceSelect" class="studio-select">
+                <option value="auto" selected>Auto-Detect</option>
+                <option value="en-IN">English</option>
+                <option value="te-IN">Telugu (తెలుగు)</option>
+                <option value="hi-IN">Hindi (हिन्दी)</option>
+                <option value="ta-IN">Tamil (தமிழ்)</option>
+                <option value="kn-IN">Kannada (ಕನ್ನಡ)</option>
+                <option value="ml-IN">Malayalam (മലയാളം)</option>
+                <option value="bn-IN">Bengali (বাংলা)</option>
+                <option value="mr-IN">Marathi (मराठी)</option>
+                <option value="gu-IN">Gujarati (ગુજરાતી)</option>
+                <option value="ur-IN">Urdu (اردو)</option>
+              </select>
+            </div>
+
+            <div class="translate-meta-col">
+              <label class="select-label" for="transTermsInput">Preserve Terms (comma-separated)</label>
+              <input
+                type="text"
+                id="transTermsInput"
+                class="search-input translate-terms-input"
+                value="Linux, UNIX, Ubuntu, Debian, Kali Linux, MX Linux, Fedora, DGX, CPU, RAM, IoT, DevOps"
+                placeholder="Linux, DGX, API, GPU..."
+              />
+            </div>
+          </div>
+
+          <div class="translate-targets-head">
+            <span class="select-label">Target Indian Languages</span>
+            <div class="translate-quick-btns">
+              <button class="btn-ghost btn-sm" id="transSelectAllBtn" type="button">Select All</button>
+              <button class="btn-ghost btn-sm" id="transClearTargetsBtn" type="button">Clear</button>
+            </div>
+          </div>
+          <div class="translate-targets-grid" id="transTargetsGrid"></div>
+
+          <div class="batch-footer">
+            <div class="batch-footer-left">
+              <span class="batch-ready-count mono" id="transStatusLabel">Select source SRT &amp; target languages</span>
+            </div>
+            <div class="batch-footer-right">
+              <a class="btn-secondary btn-sm hidden" id="transZipBtn" href="#" download>
+                Download All SRTs (ZIP)
+              </a>
+              <button class="btn-ghost btn-sm hidden" id="transSendBatchBtn" type="button">
+                Send All to Batch Audio →
+              </button>
+              <button class="btn-primary btn-sm-inline" id="transRunBtn" type="button" disabled>
+                <span class="btn-spinner hidden" id="transSpinner"></span>
+                <span id="transRunBtnText">Translate to Selected Languages</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="translate-results hidden" id="transResults"></div>
+        </section>
+
         <!-- Multi-Language Batch Studio -->
         <section class="batch-card" id="batchCard">
           <div class="embed-header">
@@ -580,6 +660,6 @@
     </div>
   </div>
 
-  <script type="module" src="/static/app.js?v=2.2"></script>
+  <script type="module" src="/static/app.js?v=2.3"></script>
 </body>
 </html>

@@ -446,3 +446,60 @@ def test_multi_language_batch_job(tmp_path: Path):
     finally:
         main_mod.engine.synthesize_to_file = orig_fn
 
+
+def test_srt_translator_unit(tmp_path: Path):
+    import io
+    import zipfile
+    import app.main as main_mod
+    from app.translator import _protect_terms, _restore_terms
+
+    # Term protection & restoration
+    prot, mp = _protect_terms("Introduction to Linux and DGX OS", ["Linux", "DGX OS", "DGX"])
+    assert "Linux" not in prot and "DGX OS" not in prot
+    assert _restore_terms(prot, mp) == "Introduction to Linux and DGX OS"
+
+    # API test with mocked translator to verify exact timestamps + ZIP
+    orig_fn = main_mod.translator.translate_to_many
+
+    async def fake_many(cues, src, targets, preserve_terms=None, concurrency=4):
+        from app.srt_parser import Cue, serialize_srt
+        out = {}
+        for loc in targets:
+            tcues = [Cue(c.index, c.start_ms, c.end_ms, f"[{loc}] {c.text}") for c in cues]
+            out[loc] = (tcues, serialize_srt(tcues), {"target_locale": loc, "cache_hits": 0, "total_cues": len(cues)})
+        return out
+
+    main_mod.translator.translate_to_many = fake_many
+    try:
+        client = TestClient(app)
+        srt_src = "1\n00:00:00,600 --> 00:00:03,933\nWelcome to Linux.\n\n2\n00:00:04,233 --> 00:00:07,377\nLet us begin.\n"
+        r = client.post(
+            "/api/translate-srt",
+            json={
+                "title": "intro_en.srt",
+                "srt_content": srt_src,
+                "source_locale": "en-IN",
+                "target_locales": ["te-IN", "hi-IN", "ta-IN"],
+                "preserve_terms": ["Linux"],
+            },
+        )
+        assert r.status_code == 200
+        data = r.json()
+        assert data["source_cues"] == 2
+        assert len(data["items"]) == 3
+        for it in data["items"]:
+            assert "00:00:00,600 --> 00:00:03,933" in it["srt_content"]
+            assert "00:00:04,233 --> 00:00:07,377" in it["srt_content"]
+
+        # Verify individual download & ZIP
+        r1 = client.get(data["items"][0]["download_url"])
+        assert r1.status_code == 200
+        rz = client.get(data["zip_url"])
+        assert rz.status_code == 200
+        with zipfile.ZipFile(io.BytesIO(rz.content)) as zf:
+            names = zf.namelist()
+        assert len(names) == 3
+        assert all(n.endswith(".srt") for n in names)
+    finally:
+        main_mod.translator.translate_to_many = orig_fn
+

@@ -39,6 +39,7 @@ from .srt_parser import (
     serialize_srt,
     summarize_cues,
 )
+from .translator import SRTTranslator
 from .tts_engine import (
     INDIAN_LANGUAGES,
     INDIAN_VOICES,
@@ -53,6 +54,7 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 STATIC_DIR = BASE_DIR / "static"
 SAMPLES_DIR = BASE_DIR / "samples"
 CACHE_DIR = BASE_DIR / ".cache" / "tts"
+TRANS_CACHE_DIR = BASE_DIR / ".cache" / "translations"
 OUTPUT_DIR = BASE_DIR / "outputs"
 UPLOAD_DIR = BASE_DIR / ".cache" / "videos"
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
@@ -76,6 +78,8 @@ app.add_middleware(
 )
 
 engine = TTSEngine(cache_dir=CACHE_DIR)
+translator = SRTTranslator(cache_dir=TRANS_CACHE_DIR)
+TRANSLATIONS: Dict[str, dict] = {}
 
 
 # ---------- In-memory registries (MVP) ----------
@@ -373,6 +377,15 @@ class BatchSynthesizeRequest(BaseModel):
     scale_srt_to_target: bool = False
     mux_video: bool = False
     bg_audio_volume: float = Field(default=0.0, ge=0.0, le=1.0)
+
+
+class TranslateSrtRequest(BaseModel):
+    title: str = "translated"
+    srt_content: str
+    source_locale: str = "auto"
+    target_locales: List[str]
+    preserve_terms: List[str] = Field(default_factory=list)
+    normalize_zwnj: bool = True
 
 
 class StreamCueRequest(BaseModel):
@@ -1362,6 +1375,100 @@ async def get_batch_job(batch_id: str) -> dict:
     if not batch:
         raise HTTPException(status_code=404, detail="Batch job not found.")
     return batch.snapshot()
+
+
+# ---------- Multi-Language SRT Translator (1 SRT -> All Indian SRTs) ----------
+
+@app.post("/api/translate-srt")
+async def api_translate_srt(req: TranslateSrtRequest) -> dict:
+    """Translate a single SRT file into multiple Indian language SRT files preserving exact timestamps."""
+    cues, summary = parse_srt_summary(req.srt_content, normalize_zwnj=req.normalize_zwnj)
+    if not cues:
+        raise HTTPException(status_code=400, detail="No valid subtitle cues found in the source SRT.")
+
+    valid_locales = {l["locale"]: l for l in INDIAN_LANGUAGES}
+    targets = [loc for loc in req.target_locales if loc in valid_locales]
+    if not targets:
+        raise HTTPException(status_code=400, detail="Select at least one target Indian language.")
+
+    t0 = time.perf_counter()
+    results = await translator.translate_to_many(
+        cues,
+        req.source_locale,
+        targets,
+        preserve_terms=req.preserve_terms,
+        concurrency=4,
+    )
+    elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 1)
+
+    trans_id = uuid.uuid4().hex[:12]
+    safe_stem = _safe_filename(req.title)
+    files_map: Dict[str, tuple[Path, str]] = {}
+    items_out: List[dict] = []
+
+    for loc in targets:
+        _tcues, srt_text, stats = results[loc]
+        short = loc.split("-")[0]
+        fname = f"{safe_stem}_{short}.srt"
+        out_path = OUTPUT_DIR / f"tr_{trans_id}_{fname}"
+        out_path.write_text(srt_text, encoding="utf-8")
+        files_map[loc] = (out_path, fname)
+        items_out.append(
+            {
+                "locale": loc,
+                "lang_name": valid_locales[loc]["name"],
+                "native_name": valid_locales[loc]["native_name"],
+                "filename": fname,
+                "cue_count": len(_tcues),
+                "cache_hits": stats.get("cache_hits", 0),
+                "srt_content": srt_text,
+                "download_url": f"/api/translations/{trans_id}/srt/{loc}",
+            }
+        )
+
+    TRANSLATIONS[trans_id] = {"title": safe_stem, "files": files_map}
+    return {
+        "trans_id": trans_id,
+        "source_locale": req.source_locale,
+        "source_cues": len(cues),
+        "elapsed_ms": elapsed_ms,
+        "zip_url": f"/api/translations/{trans_id}/zip",
+        "items": items_out,
+    }
+
+
+@app.get("/api/translations/{trans_id}/srt/{locale}")
+async def download_translated_srt(trans_id: str, locale: str) -> FileResponse:
+    rec = TRANSLATIONS.get(trans_id)
+    if not rec or locale not in rec["files"]:
+        raise HTTPException(status_code=404, detail="Translated SRT not found.")
+    path, fname = rec["files"][locale]
+    if not path.exists():
+        raise HTTPException(status_code=404, detail="Translated SRT file missing.")
+    return FileResponse(
+        path,
+        media_type="text/plain; charset=utf-8",
+        filename=fname,
+        headers={"Content-Disposition": f'attachment; filename="{fname}"'},
+    )
+
+
+@app.get("/api/translations/{trans_id}/zip")
+async def download_translated_srt_zip(trans_id: str) -> FileResponse:
+    rec = TRANSLATIONS.get(trans_id)
+    if not rec:
+        raise HTTPException(status_code=404, detail="Translation batch not found.")
+    zip_path = OUTPUT_DIR / f"tr_{trans_id}_{rec['title']}_all_srts.zip"
+    if not zip_path.exists():
+        with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_STORED) as zf:
+            for loc, (p, fname) in rec["files"].items():
+                if p.exists():
+                    zf.write(p, arcname=fname)
+    return FileResponse(
+        zip_path,
+        media_type="application/zip",
+        filename=f"{rec['title']}_indian_srts.zip",
+    )
 
 
 @app.get("/api/batch-jobs/{batch_id}/events")
