@@ -10,7 +10,7 @@
     href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Noto+Sans+Telugu:wght@400;500;600;700&display=swap"
     rel="stylesheet"
   />
-  <link rel="stylesheet" href="/static/styles.css?v=2.0" />
+  <link rel="stylesheet" href="/static/styles.css?v=2.1" />
 </head>
 <body>
   <div class="app-shell">
@@ -428,6 +428,86 @@
             </div>
           </div>
         </section>
+
+        <!-- Standalone Embed Audio into Video Tool -->
+        <section class="embed-card" id="embedCard">
+          <div class="embed-header">
+            <div>
+              <h2>Embed Audio into Video</h2>
+              <p class="embed-sub">Upload any video and any new audio file to merge them instantaneously into an MP4 (<code>-c:v copy</code>, no video quality loss).</p>
+            </div>
+            <span class="badge">Video + Audio → MP4</span>
+          </div>
+
+          <div class="embed-grid">
+            <div class="embed-picker">
+              <input type="file" id="embedVideoInput" accept=".mp4,.mov,.mkv,.webm,.m4v,.avi,video/*" hidden />
+              <div class="embed-picker-label">1. Video File</div>
+              <div class="embed-file-row">
+                <span class="embed-file-name" id="embedVideoName">No video selected</span>
+                <button class="btn-secondary btn-sm" id="embedVideoBtn" type="button">Choose Video</button>
+                <button class="btn-ghost btn-sm hidden" id="embedVideoClearBtn" type="button" title="Clear video">✕</button>
+              </div>
+            </div>
+
+            <div class="embed-picker">
+              <input type="file" id="embedAudioInput" accept=".mp3,.wav,.m4a,.aac,.ogg,.flac,.opus,audio/*" hidden />
+              <div class="embed-picker-label">2. New Audio File</div>
+              <div class="embed-file-row">
+                <span class="embed-file-name" id="embedAudioName">No audio selected</span>
+                <button class="btn-secondary btn-sm" id="embedAudioBtn" type="button">Choose Audio</button>
+                <button class="btn-ghost btn-sm hidden" id="embedAudioClearBtn" type="button" title="Clear audio">✕</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="embed-options">
+            <div class="embed-opt-group">
+              <label class="select-label" for="embedFitModeSelect">Length Sync Mode</label>
+              <select id="embedFitModeSelect" class="studio-select">
+                <option value="pad_trim" selected>Match exact video length (pad/trim)</option>
+                <option value="atempo">Auto-fit audio speed to video (atempo)</option>
+                <option value="shortest">Stop at shorter file</option>
+              </select>
+            </div>
+
+            <div class="embed-opt-group">
+              <div class="slider-label">
+                <span>Original Video Audio</span>
+                <span class="mono" id="embedBgVolVal">0%</span>
+              </div>
+              <input type="range" id="embedBgVolSlider" min="0" max="100" step="5" value="0" />
+            </div>
+
+            <div class="embed-opt-group">
+              <div class="slider-label">
+                <span>New Audio Volume</span>
+                <span class="mono" id="embedNewVolVal">100%</span>
+              </div>
+              <input type="range" id="embedNewVolSlider" min="20" max="150" step="5" value="100" />
+            </div>
+
+            <div class="embed-cta-wrap">
+              <button class="btn-primary" id="embedRunBtn" type="button" disabled>
+                <span class="btn-spinner hidden" id="embedSpinner"></span>
+                <span id="embedRunBtnText">Embed Audio into Video</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="embed-result hidden" id="embedResult">
+            <div class="embed-result-top">
+              <span class="sync-pill">EMBEDDED MP4 READY</span>
+              <span class="mono" id="embedResultMeta"></span>
+              <a class="btn-secondary btn-sm" id="embedDownloadBtn" href="#" download>
+                Download Embedded MP4
+              </a>
+            </div>
+            <div class="embed-preview-wrap">
+              <video id="embedPreviewVideo" controls playsinline preload="metadata"></video>
+            </div>
+          </div>
+        </section>
       </section>
     </main>
 
@@ -454,6 +534,6 @@
     </div>
   </div>
 
-  <script type="module" src="/static/app.js?v=2.0"></script>
+  <script type="module" src="/static/app.js?v=2.1"></script>
 </body>
 </html>

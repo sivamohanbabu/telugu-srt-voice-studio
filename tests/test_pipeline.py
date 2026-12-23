@@ -317,3 +317,63 @@ def test_silence_trim_and_elastic_phrase_sync(tmp_path: Path):
     assert rep["cues_overflow"] == 0
     assert abs(rep["drift_ms"]) <= 80
 
+
+def test_embed_audio_into_video(tmp_path: Path):
+    import subprocess
+
+    ff = get_ffmpeg_exe()
+    if not ff:
+        return
+
+    src_video = tmp_path / "vid.mp4"
+    src_audio = tmp_path / "new_voice.mp3"
+    subprocess.run(
+        [
+            ff, "-y", "-hide_banner", "-loglevel", "error",
+            "-f", "lavfi", "-i", "color=c=0x1e293b:s=320x180:d=5:r=25",
+            "-f", "lavfi", "-i", "sine=frequency=330:duration=5",
+            "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest",
+            str(src_video),
+        ],
+        check=True,
+    )
+    subprocess.run(
+        [
+            ff, "-y", "-hide_banner", "-loglevel", "error",
+            "-f", "lavfi", "-i", "sine=frequency=660:duration=3",
+            "-ar", "24000", "-ac", "1", "-b:a", "48k",
+            str(src_audio),
+        ],
+        check=True,
+    )
+
+    client = TestClient(app)
+    r = client.post(
+        "/api/embed-audio-video",
+        files={
+            "video": ("vid.mp4", src_video.read_bytes(), "video/mp4"),
+            "audio": ("new_voice.mp3", src_audio.read_bytes(), "audio/mpeg"),
+        },
+        data={"fit_mode": "pad_trim", "bg_volume": "0.2", "new_volume": "1.0"},
+    )
+    assert r.status_code == 200
+    data = r.json()
+    assert abs(data["output_duration_ms"] - data["video_duration_ms"]) <= 120
+    assert data["output_bytes"] > 1000
+
+    r_dl = client.get(data["preview_url"])
+    assert r_dl.status_code == 200
+    assert r_dl.headers["content-type"] == "video/mp4"
+
+    # Also test atempo mode
+    r2 = client.post(
+        "/api/embed-audio-video",
+        files={
+            "video": ("vid.mp4", src_video.read_bytes(), "video/mp4"),
+            "audio": ("new_voice.mp3", src_audio.read_bytes(), "audio/mpeg"),
+        },
+        data={"fit_mode": "atempo", "bg_volume": "0.0", "new_volume": "1.1"},
+    )
+    assert r2.status_code == 200
+    assert r2.json()["tempo_used"] < 0.75
+

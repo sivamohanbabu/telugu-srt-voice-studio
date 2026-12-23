@@ -10,7 +10,7 @@ import zipfile
 from pathlib import Path
 from typing import Dict, List, Literal, Optional
 
-from fastapi import FastAPI, File, HTTPException, Query, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -19,6 +19,7 @@ from pydantic import BaseModel, Field
 from .audio_merger import (
     build_timeline_mp3,
     concat_mp3_fast,
+    embed_audio_into_video,
     estimate_mp3_duration_ms,
     fit_mp3_to_duration,
     get_exact_duration_ms,
@@ -58,6 +59,8 @@ OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
 ALLOWED_VIDEO_EXTS = {".mp4", ".mov", ".mkv", ".webm", ".m4v", ".avi"}
+ALLOWED_AUDIO_EXTS = {".mp3", ".wav", ".m4a", ".aac", ".ogg", ".flac", ".opus"}
+EMBEDDED_VIDEOS: Dict[str, tuple[Path, str]] = {}
 
 app = FastAPI(
     title="SwaraSRT — Telugu SRT to Voice Studio",
@@ -399,6 +402,98 @@ async def delete_video(video_id: str) -> dict:
         except OSError:
             pass
     return {"deleted": bool(asset)}
+
+
+@app.post("/api/embed-audio-video")
+async def api_embed_audio_video(
+    video: UploadFile = File(...),
+    audio: UploadFile = File(...),
+    fit_mode: Literal["pad_trim", "atempo", "shortest"] = Form(default="pad_trim"),
+    bg_volume: float = Form(default=0.0),
+    new_volume: float = Form(default=1.0),
+) -> dict:
+    """Upload any video + any audio file and embed the audio cleanly into an MP4."""
+    v_name = video.filename or "video.mp4"
+    a_name = audio.filename or "audio.mp3"
+    v_ext = Path(v_name).suffix.lower() or ".mp4"
+    a_ext = Path(a_name).suffix.lower() or ".mp3"
+    if v_ext not in ALLOWED_VIDEO_EXTS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported video format '{v_ext}'. Supported: {', '.join(sorted(ALLOWED_VIDEO_EXTS))}",
+        )
+    if a_ext not in ALLOWED_AUDIO_EXTS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported audio format '{a_ext}'. Supported: {', '.join(sorted(ALLOWED_AUDIO_EXTS))}",
+        )
+
+    embed_id = uuid.uuid4().hex[:12]
+    v_path = UPLOAD_DIR / f"embed_{embed_id}_v{v_ext}"
+    a_path = UPLOAD_DIR / f"embed_{embed_id}_a{a_ext}"
+    safe_stem = _safe_filename(v_name)
+    out_name = f"{safe_stem}_embedded.mp4"
+    out_path = OUTPUT_DIR / f"embed_{embed_id}_{out_name}"
+
+    try:
+        v_bytes = 0
+        with open(v_path, "wb") as vf:
+            while chunk := await video.read(2 * 1024 * 1024):
+                vf.write(chunk)
+                v_bytes += len(chunk)
+
+        a_bytes = 0
+        with open(a_path, "wb") as af:
+            while chunk := await audio.read(2 * 1024 * 1024):
+                af.write(chunk)
+                a_bytes += len(chunk)
+
+        if v_bytes < 512 or a_bytes < 128:
+            raise HTTPException(status_code=400, detail="Video or audio file is empty.")
+
+        _, report = await embed_audio_into_video(
+            v_path,
+            a_path,
+            out_path,
+            fit_mode=fit_mode,
+            bg_volume=max(0.0, min(1.0, bg_volume)),
+            new_volume=max(0.1, min(2.0, new_volume)),
+        )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        out_path.unlink(missing_ok=True)
+        raise HTTPException(status_code=400, detail=f"Failed to embed audio into video: {exc}")
+    finally:
+        v_path.unlink(missing_ok=True)
+        a_path.unlink(missing_ok=True)
+
+    EMBEDDED_VIDEOS[embed_id] = (out_path, out_name)
+    return {
+        "embed_id": embed_id,
+        "filename": out_name,
+        "preview_url": f"/api/embedded/{embed_id}",
+        "download_url": f"/api/embedded/{embed_id}?download=true",
+        "video_duration_formatted": format_duration_precise(report["video_duration_ms"]),
+        "audio_duration_formatted": format_duration_precise(report["audio_duration_ms"]),
+        "output_duration_formatted": format_duration_precise(report["output_duration_ms"]),
+        **report,
+    }
+
+
+@app.get("/api/embedded/{embed_id}")
+async def serve_embedded_video(
+    embed_id: str,
+    download: bool = Query(default=False),
+) -> FileResponse:
+    item = EMBEDDED_VIDEOS.get(embed_id)
+    if not item:
+        raise HTTPException(status_code=404, detail="Embedded video not found.")
+    path, out_name = item
+    if not path.exists():
+        raise HTTPException(status_code=404, detail="Embedded video file missing.")
+    headers = {"Content-Disposition": f'attachment; filename="{out_name}"'} if download else {}
+    return FileResponse(path, media_type="video/mp4", filename=out_name, headers=headers)
 
 
 @app.post("/api/scale-srt")

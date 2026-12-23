@@ -24,6 +24,8 @@ const state = {
   earlyPreviewActive: false,
   videoAsset: null,
   targetDurationMs: null,
+  embedVideoFile: null,
+  embedAudioFile: null,
 };
 
 // Elements
@@ -139,6 +141,27 @@ const el = {
   pasteCancelBtn: document.getElementById("pasteCancelBtn"),
   pasteApplyBtn: document.getElementById("pasteApplyBtn"),
   toast: document.getElementById("toast"),
+
+  embedVideoInput: document.getElementById("embedVideoInput"),
+  embedVideoName: document.getElementById("embedVideoName"),
+  embedVideoBtn: document.getElementById("embedVideoBtn"),
+  embedVideoClearBtn: document.getElementById("embedVideoClearBtn"),
+  embedAudioInput: document.getElementById("embedAudioInput"),
+  embedAudioName: document.getElementById("embedAudioName"),
+  embedAudioBtn: document.getElementById("embedAudioBtn"),
+  embedAudioClearBtn: document.getElementById("embedAudioClearBtn"),
+  embedFitModeSelect: document.getElementById("embedFitModeSelect"),
+  embedBgVolSlider: document.getElementById("embedBgVolSlider"),
+  embedBgVolVal: document.getElementById("embedBgVolVal"),
+  embedNewVolSlider: document.getElementById("embedNewVolSlider"),
+  embedNewVolVal: document.getElementById("embedNewVolVal"),
+  embedRunBtn: document.getElementById("embedRunBtn"),
+  embedSpinner: document.getElementById("embedSpinner"),
+  embedRunBtnText: document.getElementById("embedRunBtnText"),
+  embedResult: document.getElementById("embedResult"),
+  embedResultMeta: document.getElementById("embedResultMeta"),
+  embedDownloadBtn: document.getElementById("embedDownloadBtn"),
+  embedPreviewVideo: document.getElementById("embedPreviewVideo"),
 };
 
 // ---------- Utilities ----------
@@ -1331,8 +1354,94 @@ function highlightActiveCue(curMs) {
   }
 }
 
+// ---------- Standalone Embed Audio into Video ----------
+
+function syncEmbedState() {
+  el.embedRunBtn.disabled = !(state.embedVideoFile && state.embedAudioFile);
+  el.embedBgVolVal.textContent = `${el.embedBgVolSlider.value}%`;
+  el.embedNewVolVal.textContent = `${el.embedNewVolSlider.value}%`;
+}
+
+el.embedVideoBtn.addEventListener("click", () => el.embedVideoInput.click());
+el.embedVideoInput.addEventListener("change", (e) => {
+  const f = e.target.files?.[0];
+  if (!f) return;
+  state.embedVideoFile = f;
+  el.embedVideoName.textContent = f.name;
+  el.embedVideoName.classList.add("has-file");
+  el.embedVideoClearBtn.classList.remove("hidden");
+  syncEmbedState();
+  e.target.value = "";
+});
+el.embedVideoClearBtn.addEventListener("click", () => {
+  state.embedVideoFile = null;
+  el.embedVideoName.textContent = "No video selected";
+  el.embedVideoName.classList.remove("has-file");
+  el.embedVideoClearBtn.classList.add("hidden");
+  syncEmbedState();
+});
+
+el.embedAudioBtn.addEventListener("click", () => el.embedAudioInput.click());
+el.embedAudioInput.addEventListener("change", (e) => {
+  const f = e.target.files?.[0];
+  if (!f) return;
+  state.embedAudioFile = f;
+  el.embedAudioName.textContent = f.name;
+  el.embedAudioName.classList.add("has-file");
+  el.embedAudioClearBtn.classList.remove("hidden");
+  syncEmbedState();
+  e.target.value = "";
+});
+el.embedAudioClearBtn.addEventListener("click", () => {
+  state.embedAudioFile = null;
+  el.embedAudioName.textContent = "No audio selected";
+  el.embedAudioName.classList.remove("has-file");
+  el.embedAudioClearBtn.classList.add("hidden");
+  syncEmbedState();
+});
+
+el.embedBgVolSlider.addEventListener("input", syncEmbedState);
+el.embedNewVolSlider.addEventListener("input", syncEmbedState);
+
+el.embedRunBtn.addEventListener("click", async () => {
+  if (!state.embedVideoFile || !state.embedAudioFile) return;
+  el.embedRunBtn.disabled = true;
+  el.embedSpinner.classList.remove("hidden");
+  el.embedRunBtnText.textContent = "Embedding…";
+  el.embedResult.classList.add("hidden");
+
+  try {
+    const fd = new FormData();
+    fd.append("video", state.embedVideoFile);
+    fd.append("audio", state.embedAudioFile);
+    fd.append("fit_mode", el.embedFitModeSelect.value);
+    fd.append("bg_volume", String(Number(el.embedBgVolSlider.value) / 100.0));
+    fd.append("new_volume", String(Number(el.embedNewVolSlider.value) / 100.0));
+
+    const res = await fetch("/api/embed-audio-video", { method: "POST", body: fd });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "Embed failed");
+
+    const tempoInfo =
+      data.tempo_used && data.tempo_used !== 1 ? ` · tempo ${data.tempo_used}×` : "";
+    el.embedResultMeta.textContent = `Video: ${data.video_duration_formatted} · Audio: ${data.audio_duration_formatted} · Output: ${data.output_duration_formatted} · ${fmtBytes(data.output_bytes)}${tempoInfo}`;
+    el.embedDownloadBtn.href = data.download_url;
+    el.embedDownloadBtn.setAttribute("download", data.filename);
+    el.embedPreviewVideo.src = `${data.preview_url}?_=${Date.now()}`;
+    el.embedResult.classList.remove("hidden");
+    toast(`Embedded MP4 ready: ${data.output_duration_formatted}!`);
+  } catch (err) {
+    toast(`Embed error: ${err.message}`, 4500);
+  } finally {
+    el.embedSpinner.classList.add("hidden");
+    el.embedRunBtnText.textContent = "Embed Audio into Video";
+    syncEmbedState();
+  }
+});
+
 // Init
 syncSliderLabels();
+syncEmbedState();
 loadVoiceCatalog();
 refreshHealth();
 drawWaveform();

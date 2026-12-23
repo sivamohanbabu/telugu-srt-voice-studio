@@ -837,3 +837,124 @@ async def mux_video_with_audio(
         bg_volume=bg_volume,
         target_duration_ms=target_duration_ms,
     )
+
+
+def _embed_audio_sync(
+    video_path: Path,
+    audio_path: Path,
+    output_mp4: Path,
+    ffmpeg_exe: str,
+    *,
+    fit_mode: str = "pad_trim",
+    bg_volume: float = 0.0,
+    new_volume: float = 1.0,
+) -> Tuple[Path, dict]:
+    """Embed any audio file into any video file via instant -c:v copy muxing."""
+    output_mp4.parent.mkdir(parents=True, exist_ok=True)
+    v_info = probe_media_info(video_path)
+    a_info = probe_media_info(audio_path)
+    v_ms = v_info["duration_ms"]
+    a_ms = a_info["duration_ms"]
+    if v_ms <= 0:
+        raise ValueError("Could not determine video duration.")
+    if a_ms <= 0:
+        raise ValueError("Could not determine audio duration.")
+
+    v_sec = v_ms / 1000.0
+    bg_vol = max(0.0, min(1.0, float(bg_volume)))
+    new_vol = max(0.1, min(2.0, float(new_volume)))
+    tempo_used = 1.0
+
+    new_chain: List[str] = [f"volume={new_vol:.3f}"]
+    if fit_mode == "atempo" and a_ms > 0 and v_ms > 0:
+        ratio = a_ms / v_ms
+        if abs(ratio - 1.0) > 0.015:
+            tempo_used = max(0.6, min(1.8, ratio))
+            new_chain.append(build_atempo_filter(tempo_used))
+        new_chain.append(f"apad=whole_dur={v_sec:.4f}")
+        new_chain.append(f"atrim=0:{v_sec:.4f}")
+    elif fit_mode == "pad_trim":
+        new_chain.append(f"apad=whole_dur={v_sec:.4f}")
+        new_chain.append(f"atrim=0:{v_sec:.4f}")
+
+    cmd = [
+        ffmpeg_exe,
+        "-y",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-i",
+        str(video_path),
+        "-i",
+        str(audio_path),
+    ]
+
+    vo_filter = ",".join(new_chain)
+    if bg_vol > 0.005 and v_info["has_audio"]:
+        dur_mode = "shortest" if fit_mode == "shortest" else "first"
+        fc = (
+            f"[0:a]volume={bg_vol:.3f}[bg];"
+            f"[1:a]{vo_filter}[vo];"
+            f"[bg][vo]amix=inputs=2:duration={dur_mode}:dropout_transition=0[aout]"
+        )
+        cmd += ["-filter_complex", fc, "-map", "0:v:0", "-map", "[aout]"]
+    else:
+        fc = f"[1:a]{vo_filter}[aout]"
+        cmd += ["-filter_complex", fc, "-map", "0:v:0", "-map", "[aout]"]
+
+    cmd += [
+        "-c:v",
+        "copy",
+        "-c:a",
+        "aac",
+        "-b:a",
+        "128k",
+        "-movflags",
+        "+faststart",
+    ]
+    if fit_mode == "shortest":
+        cmd += ["-shortest"]
+    else:
+        cmd += ["-t", f"{v_sec:.4f}"]
+
+    cmd.append(str(output_mp4))
+    subprocess.run(cmd, check=True, timeout=300)
+
+    out_info = probe_media_info(output_mp4)
+    return output_mp4, {
+        "video_duration_ms": v_ms,
+        "audio_duration_ms": a_ms,
+        "output_duration_ms": out_info["duration_ms"] or v_ms,
+        "drift_ms": (out_info["duration_ms"] or v_ms) - v_ms,
+        "tempo_used": round(tempo_used, 3),
+        "fit_mode": fit_mode,
+        "bg_volume": bg_vol,
+        "new_volume": new_vol,
+        "width": out_info.get("width") or v_info.get("width"),
+        "height": out_info.get("height") or v_info.get("height"),
+        "output_bytes": output_mp4.stat().st_size,
+    }
+
+
+async def embed_audio_into_video(
+    video_path: Path,
+    audio_path: Path,
+    output_mp4: Path,
+    *,
+    fit_mode: str = "pad_trim",
+    bg_volume: float = 0.0,
+    new_volume: float = 1.0,
+) -> Tuple[Path, dict]:
+    ffmpeg_exe = get_ffmpeg_exe()
+    if not ffmpeg_exe:
+        raise RuntimeError("ffmpeg is required to embed audio into video.")
+    return await asyncio.to_thread(
+        _embed_audio_sync,
+        video_path,
+        audio_path,
+        output_mp4,
+        ffmpeg_exe,
+        fit_mode=fit_mode,
+        bg_volume=bg_volume,
+        new_volume=new_volume,
+    )

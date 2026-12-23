@@ -1459,3 +1459,145 @@ input[type="range"]::-moz-range-thumb {
   font-size: 0.78rem;
   z-index: 120;
 }
+
+/* Standalone Embed Audio into Video Card */
+.embed-card {
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  padding: 16px;
+}
+
+.embed-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.embed-header h2 {
+  margin: 0;
+  font-size: 0.84rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text);
+}
+
+.embed-sub {
+  margin: 4px 0 0;
+  font-size: 0.76rem;
+  color: var(--text-dim);
+}
+
+.embed-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+@media (max-width: 760px) {
+  .embed-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.embed-picker {
+  background: var(--bg);
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+}
+
+.embed-picker-label {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  margin-bottom: 6px;
+}
+
+.embed-file-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.embed-file-name {
+  flex: 1;
+  min-width: 120px;
+  font-family: "JetBrains Mono", monospace;
+  font-size: 0.74rem;
+  color: var(--text-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.embed-file-name.has-file {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.embed-options {
+  display: grid;
+  grid-template-columns: 1.4fr 1fr 1fr 1.15fr;
+  gap: 12px;
+  align-items: end;
+}
+
+@media (max-width: 960px) {
+  .embed-options {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+@media (max-width: 580px) {
+  .embed-options {
+    grid-template-columns: 1fr;
+  }
+}
+
+.embed-opt-group {
+  display: flex;
+  flex-direction: column;
+}
+
+.embed-cta-wrap .btn-primary {
+  padding: 9px 12px;
+  font-size: 0.82rem;
+}
+
+.embed-result {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
+.embed-result-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+  font-size: 0.74rem;
+}
+
+.embed-preview-wrap {
+  background: #000000;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  display: flex;
+  justify-content: center;
+}
+
+.embed-preview-wrap video {
+  max-width: 100%;
+  max-height: 360px;
+  display: block;
+}
