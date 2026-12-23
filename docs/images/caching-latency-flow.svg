@@ -1,0 +1,139 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" width="1600" height="900">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#d4d4d8"/>
+    </marker>
+    <marker id="arr-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#22c55e"/>
+    </marker>
+    <marker id="arr-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#eab308"/>
+    </marker>
+    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M 32 0 L 0 0 0 32" fill="none" stroke="#18181b" stroke-width="1"/>
+    </pattern>
+  </defs>
+  <style>
+    .font { font-family: "Inter", "Segoe UI", system-ui, sans-serif; }
+    .mono { font-family: "JetBrains Mono", "Consolas", monospace; }
+    .title { font-size: 28px; font-weight: 700; fill: #f4f4f5; letter-spacing: -0.4px; }
+    .subtitle { font-size: 14px; fill: #a1a1aa; }
+    .lane { fill: #111113; stroke: #2c2c31; stroke-width: 1.4; rx: 8; }
+    .node { fill: #18181b; stroke: #3f3f46; stroke-width: 1.2; rx: 6; }
+    .node-ok { fill: #052e16; stroke: #22c55e; stroke-width: 1.2; rx: 6; }
+    .node-warn { fill: #2e2005; stroke: #eab308; stroke-width: 1.2; rx: 6; }
+    .lane-label { font-size: 11px; font-weight: 600; letter-spacing: 1px; }
+    .node-title { font-size: 13.5px; font-weight: 600; fill: #f4f4f5; }
+    .node-sub { font-size: 11.5px; fill: #a1a1aa; }
+    .footer-text { font-size: 11.5px; fill: #71717a; }
+  </style>
+
+  <rect width="1600" height="900" fill="#09090b"/>
+  <rect width="1600" height="900" fill="url(#grid)" opacity="0.55"/>
+
+  <!-- Header -->
+  <text x="56" y="72" class="font title">SwaraSRT — Low-Latency Streaming &amp; SHA-256 Caching</text>
+  <text x="56" y="96" class="font subtitle">Concurrent async worker pool, incremental Chunk 1 playback via SSE, and instant voice-switching reuse</text>
+  <line x1="56" y1="118" x2="1544" y2="118" stroke="#27272a" stroke-width="1"/>
+
+  <!-- LANE 1: Single-Cue Live Preview -->
+  <rect x="56" y="152" width="1488" height="170" class="lane"/>
+  <text x="80" y="184" class="mono lane-label" fill="#22c55e">LANE 01 · SINGLE-CUE LIVE PREVIEW  (POST /api/stream-cue)</text>
+
+  <rect x="80" y="206" width="230" height="90" class="node"/>
+  <text x="195" y="242" text-anchor="middle" class="font node-title">Click ▶ Stream</text>
+  <text x="195" y="264" text-anchor="middle" class="mono node-sub">single cue or snippet</text>
+
+  <rect x="366" y="206" width="250" height="90" class="node"/>
+  <text x="491" y="242" text-anchor="middle" class="font node-title">SHA-256 Key Lookup</text>
+  <text x="491" y="264" text-anchor="middle" class="mono node-sub">RAM LRU (128) → Disk</text>
+
+  <rect x="676" y="206" width="254" height="40" class="node-ok"/>
+  <text x="803" y="231" text-anchor="middle" class="mono" font-size="12" font-weight="600" fill="#86efac">HIT: yield RAM bytes (&lt;5ms)</text>
+  <rect x="676" y="256" width="254" height="40" class="node-warn"/>
+  <text x="803" y="281" text-anchor="middle" class="mono" font-size="12" font-weight="600" fill="#fde047">MISS: edge-tts stream()</text>
+
+  <rect x="990" y="206" width="250" height="90" class="node"/>
+  <text x="1115" y="242" text-anchor="middle" class="font node-title">StreamingResponse</text>
+  <text x="1115" y="264" text-anchor="middle" class="mono node-sub">audio/mpeg + cache write</text>
+
+  <rect x="1296" y="206" width="222" height="90" class="node-ok"/>
+  <text x="1407" y="242" text-anchor="middle" class="font node-title" fill="#86efac">Instant Playback</text>
+  <text x="1407" y="264" text-anchor="middle" class="mono node-sub">no full-file wait</text>
+
+  <line x1="310" y1="251" x2="366" y2="251" stroke="#d4d4d8" stroke-width="1.6" marker-end="url(#arr)"/>
+  <path d="M 616 236 L 646 236 L 646 226 L 676 226" fill="none" stroke="#22c55e" stroke-width="1.6" marker-end="url(#arr-g)"/>
+  <path d="M 616 266 L 646 266 L 646 276 L 676 276" fill="none" stroke="#eab308" stroke-width="1.6" marker-end="url(#arr-a)"/>
+  <path d="M 930 226 L 960 226 L 960 236 L 990 236" fill="none" stroke="#22c55e" stroke-width="1.6" marker-end="url(#arr-g)"/>
+  <path d="M 930 276 L 960 276 L 960 266 L 990 266" fill="none" stroke="#eab308" stroke-width="1.6" marker-end="url(#arr-a)"/>
+  <line x1="1240" y1="251" x2="1296" y2="251" stroke="#22c55e" stroke-width="1.6" marker-end="url(#arr-g)"/>
+
+  <!-- LANE 2: Cold Batch Synthesis -->
+  <rect x="56" y="346" width="1488" height="170" class="lane"/>
+  <text x="80" y="378" class="mono lane-label" fill="#eab308">LANE 02 · COLD BATCH SYNTHESIS  (0% Cache Hit · 135 Cues Live Run)</text>
+
+  <rect x="80" y="400" width="218" height="90" class="node"/>
+  <text x="189" y="436" text-anchor="middle" class="font node-title">POST /api/jobs</text>
+  <text x="189" y="458" text-anchor="middle" class="mono node-sub">returns job_id instantly</text>
+
+  <rect x="352" y="400" width="278" height="90" class="node-warn"/>
+  <text x="491" y="436" text-anchor="middle" class="font node-title">Parallel Worker Pool</text>
+  <text x="491" y="458" text-anchor="middle" class="mono node-sub">asyncio.Semaphore(6) · 3× retry</text>
+
+  <rect x="684" y="400" width="278" height="90" class="node-ok"/>
+  <text x="823" y="436" text-anchor="middle" class="font node-title" fill="#86efac">Chunk 1 Ready → SSE</text>
+  <text x="823" y="458" text-anchor="middle" class="mono node-sub">TTFA 1.16s · play early!</text>
+
+  <rect x="1016" y="400" width="234" height="90" class="node"/>
+  <text x="1133" y="436" text-anchor="middle" class="font node-title">Chunks 2..135 Done</text>
+  <text x="1133" y="458" text-anchor="middle" class="mono node-sub">live latency chip stream</text>
+
+  <rect x="1304" y="400" width="214" height="90" class="node-ok"/>
+  <text x="1411" y="436" text-anchor="middle" class="font node-title">READY · 47.19s</text>
+  <text x="1411" y="458" text-anchor="middle" class="mono node-sub">3.46 MB · 0 errors</text>
+
+  <line x1="298" y1="445" x2="352" y2="445" stroke="#d4d4d8" stroke-width="1.6" marker-end="url(#arr)"/>
+  <line x1="630" y1="445" x2="684" y2="445" stroke="#eab308" stroke-width="1.6" marker-end="url(#arr-a)"/>
+  <line x1="962" y1="445" x2="1016" y2="445" stroke="#22c55e" stroke-width="1.6" marker-end="url(#arr-g)"/>
+  <line x1="1250" y1="445" x2="1304" y2="445" stroke="#22c55e" stroke-width="1.6" marker-end="url(#arr-g)"/>
+
+  <!-- LANE 3: Warm Cache Re-run -->
+  <rect x="56" y="540" width="1488" height="170" class="lane"/>
+  <text x="80" y="572" class="mono lane-label" fill="#f4f4f5">LANE 03 · WARM RE-RUN / VOICE SWITCH  (100% Cache Hit · 135 Cues Live Run)</text>
+
+  <rect x="80" y="594" width="218" height="90" class="node"/>
+  <text x="189" y="630" text-anchor="middle" class="font node-title">Edit 1 Cue / Re-Run</text>
+  <text x="189" y="652" text-anchor="middle" class="mono node-sub">or toggle A/B voice</text>
+
+  <rect x="352" y="594" width="278" height="90" class="node-ok"/>
+  <text x="491" y="630" text-anchor="middle" class="font node-title" fill="#86efac">SHA-256 Disk Cache Hit</text>
+  <text x="491" y="652" text-anchor="middle" class="mono node-sub">135 / 135 reused · 0 network</text>
+
+  <rect x="684" y="594" width="278" height="90" class="node-ok"/>
+  <text x="823" y="630" text-anchor="middle" class="font node-title" fill="#86efac">TTFA: 4 ms</text>
+  <text x="823" y="652" text-anchor="middle" class="mono node-sub">1.9 ms (2-chunk smoke test)</text>
+
+  <rect x="1016" y="594" width="234" height="90" class="node"/>
+  <text x="1133" y="630" text-anchor="middle" class="font node-title">Timeline Assembly</text>
+  <text x="1133" y="652" text-anchor="middle" class="mono node-sub">trim + elastic sync mix</text>
+
+  <rect x="1304" y="594" width="214" height="90" class="node-ok"/>
+  <text x="1411" y="630" text-anchor="middle" class="font node-title">READY · 21.91s</text>
+  <text x="1411" y="652" text-anchor="middle" class="mono node-sub">full 8m40s synced MP3</text>
+
+  <line x1="298" y1="639" x2="352" y2="639" stroke="#d4d4d8" stroke-width="1.6" marker-end="url(#arr)"/>
+  <line x1="630" y1="639" x2="684" y2="639" stroke="#22c55e" stroke-width="1.6" marker-end="url(#arr-g)"/>
+  <line x1="962" y1="639" x2="1016" y2="639" stroke="#22c55e" stroke-width="1.6" marker-end="url(#arr-g)"/>
+  <line x1="1250" y1="639" x2="1304" y2="639" stroke="#22c55e" stroke-width="1.6" marker-end="url(#arr-g)"/>
+
+  <!-- Bottom Cache Key Formula Bar -->
+  <rect x="56" y="736" width="1488" height="58" fill="#111113" stroke="#3f3f46" stroke-width="1.2" rx="8"/>
+  <text x="84" y="770" class="mono" font-size="13.5" fill="#71717a">CACHE KEY  =</text>
+  <text x="202" y="770" class="mono" font-size="13.5" font-weight="600" fill="#f4f4f5">sha256( "v1" | voice_id | rate% | pitchHz | volume% | normalized_text.strip() )[:24]</text>
+  <text x="1516" y="770" text-anchor="end" class="mono" font-size="11.5" fill="#22c55e">→  .cache/tts/{key[:2]}/{key}.mp3</text>
+
+  <!-- Footer -->
+  <line x1="56" y1="818" x2="1544" y2="818" stroke="#27272a"/>
+  <text x="56" y="850" class="mono footer-text">SwaraSRT · Concurrency, Streaming &amp; Deduplication Architecture</text>
+  <text x="1544" y="850" text-anchor="end" class="mono footer-text">Only modified cues call edge-tts when re-running</text>
+</svg>

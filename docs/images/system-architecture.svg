@@ -1,0 +1,223 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" width="1600" height="900">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#d4d4d8"/>
+    </marker>
+    <marker id="arrow-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#22c55e"/>
+    </marker>
+    <marker id="arrow-amber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#eab308"/>
+    </marker>
+    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M 32 0 L 0 0 0 32" fill="none" stroke="#18181b" stroke-width="1"/>
+    </pattern>
+  </defs>
+
+  <style>
+    .font { font-family: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif; }
+    .mono { font-family: "JetBrains Mono", "Consolas", "Courier New", monospace; }
+    .title { font-size: 28px; font-weight: 700; fill: #f4f4f5; letter-spacing: -0.4px; }
+    .subtitle { font-size: 14px; font-weight: 400; fill: #a1a1aa; }
+    .col-head { font-size: 11px; font-weight: 600; fill: #71717a; letter-spacing: 1.4px; }
+    .card { fill: #111113; stroke: #2c2c31; stroke-width: 1.5; rx: 8; }
+    .card-inner { fill: #18181b; stroke: #2c2c31; stroke-width: 1; rx: 6; }
+    .card-title { font-size: 16px; font-weight: 600; fill: #f4f4f5; }
+    .card-file { font-size: 12px; font-weight: 500; fill: #22c55e; }
+    .card-text { font-size: 12.5px; fill: #a1a1aa; }
+    .pill-text { font-size: 11.5px; fill: #d4d4d8; font-weight: 500; }
+    .edge-label { font-size: 10.5px; fill: #a1a1aa; font-weight: 500; }
+    .edge-bg { fill: #09090b; }
+    .badge-ok { fill: #052e16; stroke: #166534; stroke-width: 1; rx: 4; }
+    .badge-amber { fill: #2e2005; stroke: #854d0e; stroke-width: 1; rx: 4; }
+    .badge-mono { fill: #18181b; stroke: #3f3f46; stroke-width: 1; rx: 4; }
+    .footer-text { font-size: 11.5px; fill: #71717a; }
+  </style>
+
+  <!-- Background -->
+  <rect width="1600" height="900" fill="#09090b"/>
+  <rect width="1600" height="900" fill="url(#grid)" opacity="0.55"/>
+
+  <!-- Top Header -->
+  <g transform="translate(56, 48)">
+    <rect x="0" y="2" width="40" height="40" rx="7" fill="#18181b" stroke="#3f3f46" stroke-width="1.2"/>
+    <rect x="10" y="17" width="3" height="10" rx="1" fill="#f4f4f5"/>
+    <rect x="16" y="10" width="3" height="24" rx="1" fill="#f4f4f5"/>
+    <rect x="22" y="14" width="3" height="16" rx="1" fill="#f4f4f5"/>
+    <rect x="28" y="8" width="3" height="28" rx="1" fill="#f4f4f5"/>
+    <text x="56" y="24" class="font title">SwaraSRT — System Architecture</text>
+    <text x="56" y="46" class="font subtitle">Low-latency Telugu SRT to Neural Voice &amp; Exact Video Sync Studio</text>
+
+    <rect x="1296" y="10" width="192" height="28" class="badge-mono"/>
+    <circle cx="1312" cy="24" r="4" fill="#22c55e"/>
+    <text x="1324" y="28" class="mono" font-size="11.5" fill="#d4d4d8">FastAPI · edge-tts · ffmpeg</text>
+  </g>
+  <line x1="56" y1="112" x2="1544" y2="112" stroke="#27272a" stroke-width="1"/>
+
+  <!-- Column Headers -->
+  <text x="56" y="152" class="mono col-head">01 · CLIENT (BROWSER)</text>
+  <text x="412" y="152" class="mono col-head">02 · API GATEWAY (FASTAPI)</text>
+  <text x="790" y="152" class="mono col-head">03 · CORE PROCESSING ENGINE</text>
+  <text x="1194" y="152" class="mono col-head">04 · EXTERNAL &amp; STORAGE</text>
+
+  <!-- COLUMN 1: Client Browser -->
+  <rect x="56" y="170" width="286" height="596" class="card"/>
+  <text x="78" y="206" class="font card-title">SwaraSRT Web Studio</text>
+  <text x="78" y="226" class="mono card-file">static/index.html · app.js · styles.css</text>
+
+  <rect x="78" y="248" width="242" height="84" class="card-inner"/>
+  <text x="94" y="274" class="font" font-size="13.5" font-weight="600" fill="#f4f4f5">Input &amp; Cue Editor</text>
+  <text x="94" y="294" class="font card-text">• Drag-drop .SRT / Paste / Demo</text>
+  <text x="94" y="314" class="font card-text">• Search, edit &amp; per-cue F/M override</text>
+
+  <rect x="78" y="348" width="242" height="84" class="card-inner"/>
+  <text x="94" y="374" class="font" font-size="13.5" font-weight="600" fill="#f4f4f5">Voice &amp; Prosody Panel</text>
+  <text x="94" y="394" class="font card-text">• Shruti (Female) / Mohan (Male)</text>
+  <text x="94" y="414" class="font card-text">• Rate, pitch, volume, workers, A/B</text>
+
+  <rect x="78" y="448" width="242" height="84" class="card-inner"/>
+  <text x="94" y="474" class="font" font-size="13.5" font-weight="600" fill="#f4f4f5">Video Sync &amp; Preview</text>
+  <text x="94" y="494" class="font card-text">• Upload MP4/MOV/MKV/WebM</text>
+  <text x="94" y="514" class="font card-text">• Auto duration + Match SRT Length</text>
+
+  <rect x="78" y="548" width="242" height="92" class="card-inner"/>
+  <text x="94" y="574" class="font" font-size="13.5" font-weight="600" fill="#f4f4f5">Live Telemetry &amp; Player</text>
+  <text x="94" y="594" class="font card-text">• Web Audio Canvas waveform</text>
+  <text x="94" y="614" class="font card-text">• Chunk map, TTFA &amp; Sync Audit</text>
+  <text x="94" y="630" class="font card-text">• Early Chunk 1 live playback</text>
+
+  <rect x="78" y="660" width="242" height="80" fill="#18181b" stroke="#3f3f46" stroke-dasharray="4 3" rx="6"/>
+  <text x="94" y="688" class="mono" font-size="11.5" fill="#d4d4d8">One-Click Downloads</text>
+  <text x="94" y="710" class="mono" font-size="11" fill="#a1a1aa">MP3 · Synced SRT · Muxed MP4 · ZIP</text>
+  <text x="94" y="727" class="font" font-size="11" fill="#71717a">Zero-build vanilla ES modules</text>
+
+  <!-- COLUMN 2: API Layer -->
+  <rect x="412" y="170" width="306" height="596" class="card"/>
+  <text x="434" y="206" class="font card-title">FastAPI Backend Server</text>
+  <text x="434" y="226" class="mono card-file">app/main.py · uvicorn :8000</text>
+
+  <text x="434" y="260" class="mono" font-size="10.5" fill="#71717a" letter-spacing="1">PARSING &amp; MEDIA</text>
+  <rect x="434" y="272" width="262" height="36" class="card-inner"/>
+  <text x="448" y="294" class="mono" font-size="12" fill="#f4f4f5">POST /api/parse-srt · parse-text</text>
+  <rect x="434" y="316" width="262" height="36" class="card-inner"/>
+  <text x="448" y="338" class="mono" font-size="12" fill="#f4f4f5">POST /api/upload-video</text>
+  <rect x="434" y="360" width="262" height="36" class="card-inner"/>
+  <text x="448" y="382" class="mono" font-size="12" fill="#f4f4f5">POST /api/scale-srt · export-srt</text>
+
+  <text x="434" y="428" class="mono" font-size="10.5" fill="#71717a" letter-spacing="1">LOW-LATENCY STREAMING</text>
+  <rect x="434" y="440" width="262" height="36" class="card-inner"/>
+  <text x="448" y="462" class="mono" font-size="12" fill="#22c55e">GET  /api/preview</text>
+  <rect x="434" y="484" width="262" height="36" class="card-inner"/>
+  <text x="448" y="506" class="mono" font-size="12" fill="#22c55e">POST /api/stream-cue</text>
+
+  <text x="434" y="552" class="mono" font-size="10.5" fill="#71717a" letter-spacing="1">ASYNC JOBS &amp; ARTIFACTS</text>
+  <rect x="434" y="564" width="262" height="36" class="card-inner"/>
+  <text x="448" y="586" class="mono" font-size="12" fill="#f4f4f5">POST /api/jobs</text>
+  <rect x="434" y="608" width="262" height="36" class="card-inner"/>
+  <text x="448" y="630" class="mono" font-size="12" fill="#eab308">GET  /api/jobs/{id}/events (SSE)</text>
+  <rect x="434" y="652" width="262" height="36" class="card-inner"/>
+  <text x="448" y="674" class="mono" font-size="12" fill="#f4f4f5">GET  /api/jobs/{id}/chunk/{n}</text>
+  <rect x="434" y="696" width="262" height="36" class="card-inner"/>
+  <text x="448" y="718" class="mono" font-size="12" fill="#f4f4f5">GET  /audio · /video · /synced-srt</text>
+
+  <!-- COLUMN 3: Core Processing Engine -->
+  <rect x="790" y="170" width="332" height="178" class="card"/>
+  <text x="812" y="204" class="font card-title">SRT Parser &amp; Chunker</text>
+  <text x="812" y="224" class="mono card-file">app/srt_parser.py</text>
+  <text x="812" y="254" class="font card-text">• UTF-8 / UTF-16 BOM-safe SRT parsing</text>
+  <text x="812" y="276" class="font card-text">• ZWNJ cleanup (Platform‌కు → Platform కు)</text>
+  <text x="812" y="298" class="font card-text">• Smart sentence &amp; voice-override chunking</text>
+  <text x="812" y="320" class="font card-text">• Proportional SRT-to-video timestamp scaling</text>
+
+  <rect x="790" y="378" width="332" height="184" class="card"/>
+  <text x="812" y="412" class="font card-title">Concurrent TTS Engine</text>
+  <text x="812" y="432" class="mono card-file">app/tts_engine.py</text>
+  <text x="812" y="462" class="font card-text">• Bounded pool: asyncio.Semaphore(1–10)</text>
+  <text x="812" y="484" class="font card-text">• Exponential backoff retry (up to 3×)</text>
+  <text x="812" y="506" class="font card-text">• Per-key asyncio.Lock in-flight dedup</text>
+  <text x="812" y="528" class="font card-text">• Pass-through streaming + cache populate</text>
+
+  <rect x="790" y="592" width="332" height="174" class="card"/>
+  <text x="812" y="626" class="font card-title">Audio Sync &amp; Video Muxer</text>
+  <text x="812" y="646" class="mono card-file">app/audio_merger.py</text>
+  <text x="812" y="676" class="font card-text">• ID3-safe lossless MP3 concat (fast mode)</text>
+  <text x="812" y="698" class="font card-text">• trim_pcm_silence() (~44s dead air cut)</text>
+  <text x="812" y="720" class="font card-text">• Elastic phrase-group tempo sync + NumPy</text>
+  <text x="812" y="742" class="font card-text">• Instant -c:v copy MP4 mux + bg ducking</text>
+
+  <!-- COLUMN 4: External & Storage -->
+  <rect x="1194" y="170" width="350" height="174" class="card"/>
+  <rect x="1450" y="188" width="74" height="22" class="badge-ok"/>
+  <text x="1461" y="203" class="mono" font-size="10.5" fill="#22c55e">ONLINE</text>
+  <text x="1216" y="204" class="font card-title">Microsoft edge-tts</text>
+  <text x="1216" y="224" class="mono card-text">speech.platform.bing.com (WSS)</text>
+  <rect x="1216" y="246" width="306" height="36" class="card-inner"/>
+  <text x="1230" y="269" class="mono" font-size="12" fill="#f4f4f5">te-IN-ShrutiNeural</text>
+  <text x="1418" y="269" class="font" font-size="11.5" fill="#a1a1aa">Female · Warm</text>
+  <rect x="1216" y="290" width="306" height="36" class="card-inner"/>
+  <text x="1230" y="313" class="mono" font-size="12" fill="#f4f4f5">te-IN-MohanNeural</text>
+  <text x="1418" y="313" class="font" font-size="11.5" fill="#a1a1aa">Male · Crisp</text>
+
+  <rect x="1194" y="378" width="350" height="162" class="card"/>
+  <text x="1216" y="412" class="font card-title">SHA-256 Segment Cache</text>
+  <text x="1216" y="432" class="mono card-file">.cache/tts/{xx}/{hash}.mp3 + RAM</text>
+  <text x="1216" y="464" class="font card-text">• Content-addressed: voice + prosody + text</text>
+  <text x="1216" y="486" class="font card-text">• Warm cache TTFA: 1.9–4 ms (0 TTS calls)</text>
+  <text x="1216" y="508" class="font card-text">• Sharded disk cache + 128-item RAM LRU</text>
+
+  <rect x="1194" y="572" width="350" height="194" class="card"/>
+  <text x="1216" y="606" class="font card-title">Media Store &amp; Artifacts</text>
+  <text x="1216" y="626" class="mono card-text">.cache/videos/  ·  outputs/</text>
+  <rect x="1216" y="646" width="146" height="44" class="card-inner"/>
+  <text x="1230" y="666" class="mono" font-size="11.5" fill="#f4f4f5">*.mp3</text>
+  <text x="1230" y="681" class="font" font-size="10.5" fill="#71717a">24 kHz Mono</text>
+  <rect x="1376" y="646" width="146" height="44" class="card-inner"/>
+  <text x="1390" y="666" class="mono" font-size="11.5" fill="#f4f4f5">*_synced.srt</text>
+  <text x="1390" y="681" class="font" font-size="10.5" fill="#71717a">Verified Timestamps</text>
+  <rect x="1216" y="702" width="146" height="44" class="card-inner"/>
+  <text x="1230" y="722" class="mono" font-size="11.5" fill="#eab308">*_synced.mp4</text>
+  <text x="1230" y="737" class="font" font-size="10.5" fill="#71717a">Stream-copy Mux</text>
+  <rect x="1376" y="702" width="146" height="44" class="card-inner"/>
+  <text x="1390" y="722" class="mono" font-size="11.5" fill="#f4f4f5">*_bundle.zip</text>
+  <text x="1390" y="737" class="font" font-size="10.5" fill="#71717a">All Tracks Pack</text>
+
+  <!-- ARROWS: Col 1 -> Col 2 -->
+  <line x1="342" y1="330" x2="412" y2="330" stroke="#d4d4d8" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <rect x="350" y="310" width="54" height="16" class="edge-bg"/>
+  <text x="377" y="322" text-anchor="middle" class="mono edge-label">REST</text>
+
+  <line x1="412" y1="480" x2="342" y2="480" stroke="#22c55e" stroke-width="1.6" marker-end="url(#arrow-green)"/>
+  <rect x="348" y="458" width="58" height="16" class="edge-bg"/>
+  <text x="377" y="470" text-anchor="middle" class="mono edge-label" fill="#22c55e">MP3</text>
+
+  <line x1="412" y1="626" x2="342" y2="626" stroke="#eab308" stroke-width="1.6" marker-end="url(#arrow-amber)"/>
+  <rect x="350" y="604" width="54" height="16" class="edge-bg"/>
+  <text x="377" y="616" text-anchor="middle" class="mono edge-label" fill="#eab308">SSE</text>
+
+  <!-- ARROWS: Col 2 -> Col 3 -->
+  <path d="M 718 290 L 754 290 L 754 259 L 790 259" fill="none" stroke="#d4d4d8" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 718 480 L 790 480" fill="none" stroke="#22c55e" stroke-width="1.5" marker-end="url(#arrow-green)"/>
+  <path d="M 718 670 L 790 670" fill="none" stroke="#d4d4d8" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+  <!-- Internal vertical flow in Col 3 -->
+  <line x1="956" y1="348" x2="956" y2="378" stroke="#71717a" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <line x1="956" y1="562" x2="956" y2="592" stroke="#71717a" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+  <!-- ARROWS: Col 3 -> Col 4 -->
+  <path d="M 1122 426 L 1158 426 L 1158 264 L 1194 264" fill="none" stroke="#22c55e" stroke-width="1.6" marker-end="url(#arrow-green)"/>
+  <rect x="1131" y="330" width="54" height="16" class="edge-bg"/>
+  <text x="1158" y="342" text-anchor="middle" class="mono edge-label" fill="#22c55e">WSS</text>
+
+  <line x1="1122" y1="468" x2="1194" y2="468" stroke="#d4d4d8" stroke-width="1.6" marker-end="url(#arrow)" marker-start="url(#arrow)"/>
+  <rect x="1133" y="446" width="50" height="16" class="edge-bg"/>
+  <text x="1158" y="458" text-anchor="middle" class="mono edge-label">R/W</text>
+
+  <line x1="1122" y1="680" x2="1194" y2="680" stroke="#eab308" stroke-width="1.6" marker-end="url(#arrow-amber)"/>
+  <rect x="1130" y="658" width="56" height="16" class="edge-bg"/>
+  <text x="1158" y="670" text-anchor="middle" class="mono edge-label" fill="#eab308">ffmpeg</text>
+
+  <!-- Footer -->
+  <line x1="56" y1="812" x2="1544" y2="812" stroke="#27272a" stroke-width="1"/>
+  <text x="56" y="844" class="mono footer-text">github.com/sivamohanbabu/telugu-srt-voice-studio</text>
+  <text x="1544" y="844" text-anchor="end" class="mono footer-text">Verified: 135-cue demo · TTFA 1.16s (cold) / 4ms (warm) · Max Tempo 1.217× · Drift -3ms</text>
+</svg>

@@ -33,6 +33,20 @@ Compared to a sequential Colab notebook loop (`await asyncio.sleep(1)` per chunk
 - **Synced Video Preview Player**: live muted video preview synced with Telugu playback, live overlaid captions, and instant Male/Female A/B switching
 - **Clean Exports**: download MP3, **Synced SRT**, **Muxed MP4**, or full **Bundle ZIP**
 
+## System Architecture
+
+See the full engineering breakdown in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+![SwaraSRT System Architecture](docs/images/system-architecture.svg)
+
+### Exact Video & SRT Sync Pipeline
+
+![SwaraSRT Exact Video and SRT Sync Pipeline](docs/images/sync-pipeline.svg)
+
+### Low-Latency Streaming & SHA-256 Caching
+
+![SwaraSRT Low-Latency Streaming and SHA-256 Caching](docs/images/caching-latency-flow.svg)
+
 ## Quick Start
 
 ```bash

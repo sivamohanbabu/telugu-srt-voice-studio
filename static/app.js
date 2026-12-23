@@ -258,7 +258,7 @@ document.querySelectorAll(".sample-btn").forEach((btn) => {
     e.stopPropagation();
     const voiceId = btn.dataset.sample;
     const orig = btn.textContent;
-    btn.textContent = "Loading…";
+    btn.textContent = "లోడ్…";
     try {
       const params = new URLSearchParams({
         voice: voiceId,
@@ -370,7 +370,7 @@ el.removeSrtBtn.addEventListener("click", () => {
 
 async function uploadVideoFile(file) {
   const origText = el.browseVideoBtn.textContent;
-  el.browseVideoBtn.textContent = "Probing…";
+  el.browseVideoBtn.textContent = "పరిశీలిస్తోంది…";
   el.browseVideoBtn.disabled = true;
   el.loadedVideoTitle.textContent = `Uploading ${file.name}…`;
   try {
@@ -520,7 +520,7 @@ el.dropzone.addEventListener("drop", (e) => {
 
 el.loadDemoBtn.addEventListener("click", async () => {
   const norm = el.normalizeZwnjToggle.checked ? "true" : "false";
-  el.loadDemoBtn.textContent = "Loading…";
+  el.loadDemoBtn.textContent = "లోడ్ అవుతోంది…";
   try {
     const res = await fetch(`/api/demo-srt?normalize_zwnj=${norm}`);
     const data = await res.json();
@@ -529,7 +529,7 @@ el.loadDemoBtn.addEventListener("click", async () => {
   } catch (err) {
     toast(`Error: ${err.message}`);
   } finally {
-    el.loadDemoBtn.textContent = "Load Demo SRT";
+    el.loadDemoBtn.textContent = "డెమో SRT లోడ్ చేయండి";
   }
 });
 
@@ -653,7 +653,7 @@ function renderCues() {
     const playBtn = document.createElement("button");
     playBtn.type = "button";
     playBtn.className = "cue-play-btn";
-    playBtn.textContent = "▶ Stream";
+    playBtn.textContent = "▶ వినండి";
     playBtn.title = "Instant low-latency preview of this cue";
     playBtn.addEventListener("click", () => streamSingleCue(cue, playBtn));
 
@@ -710,7 +710,7 @@ async function streamSingleCue(cue, btn) {
   if (!cue.text.trim()) return;
   if (state.activeCueBtn) {
     state.activeCueBtn.classList.remove("playing");
-    state.activeCueBtn.textContent = "▶ Stream";
+    state.activeCueBtn.textContent = "▶ వినండి";
   }
   state.activeCueBtn = btn;
   btn.textContent = "…";
@@ -740,13 +740,13 @@ async function streamSingleCue(cue, btn) {
     btn.textContent = `■ ${latency}ms`;
     el.cueAudio.onended = () => {
       btn.classList.remove("playing");
-      btn.textContent = "▶ Stream";
+      btn.textContent = "▶ వినండి";
       URL.revokeObjectURL(url);
     };
     refreshHealth();
   } catch (err) {
     btn.classList.remove("playing");
-    btn.textContent = "▶ Stream";
+    btn.textContent = "▶ వినండి";
     toast(`Preview failed: ${err.message}`);
   }
 }
@@ -756,7 +756,7 @@ async function streamSingleCue(cue, btn) {
 function setGeneratingUI(active) {
   el.generateBtn.disabled = active || state.cues.length === 0;
   el.generateSpinner.classList.toggle("hidden", !active);
-  el.generateBtnText.textContent = active ? "Synthesizing..." : "Generate Telugu Audio";
+  el.generateBtnText.textContent = active ? "తయారు అవుతోంది..." : "తెలుగు ఆడియో తయారు చేయండి";
 }
 
 function setStatusBadge(status, label) {
@@ -1087,10 +1087,10 @@ function drawWaveform() {
     const y = (h - barH) / 2;
     const played = i / barCount <= progress;
     ctx.fillStyle = played
-      ? "#f4f4f5"
+      ? "#2563eb"
       : !el.mainAudio.paused
-      ? "#52525b"
-      : "#27272a";
+      ? "#93c5fd"
+      : "#cbd5e1";
     ctx.beginPath();
     ctx.roundRect(x, y, barW, barH, 1.5);
     ctx.fill();

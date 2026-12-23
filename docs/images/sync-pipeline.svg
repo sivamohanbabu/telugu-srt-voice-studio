@@ -1,0 +1,180 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" width="1600" height="900">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#d4d4d8"/>
+    </marker>
+    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M 32 0 L 0 0 0 32" fill="none" stroke="#18181b" stroke-width="1"/>
+    </pattern>
+  </defs>
+  <style>
+    .font { font-family: "Inter", "Segoe UI", system-ui, sans-serif; }
+    .mono { font-family: "JetBrains Mono", "Consolas", monospace; }
+    .title { font-size: 28px; font-weight: 700; fill: #f4f4f5; letter-spacing: -0.4px; }
+    .subtitle { font-size: 14px; fill: #a1a1aa; }
+    .stage-num { font-size: 11px; font-weight: 600; fill: #71717a; letter-spacing: 1px; }
+    .stage-title { font-size: 16px; font-weight: 600; fill: #f4f4f5; }
+    .body { font-size: 12px; fill: #a1a1aa; }
+    .card { fill: #111113; stroke: #2c2c31; stroke-width: 1.5; rx: 8; }
+    .chip-ok { fill: #052e16; stroke: #166534; stroke-width: 1; rx: 4; }
+    .chip-warn { fill: #2e2005; stroke: #854d0e; stroke-width: 1; rx: 4; }
+    .chip-red { fill: #2b0f11; stroke: #7f1d1d; stroke-width: 1; rx: 4; }
+    .footer-text { font-size: 11.5px; fill: #71717a; }
+  </style>
+
+  <rect width="1600" height="900" fill="#09090b"/>
+  <rect width="1600" height="900" fill="url(#grid)" opacity="0.55"/>
+
+  <!-- Header -->
+  <text x="56" y="72" class="font title">SwaraSRT — Exact Video &amp; SRT Sync Pipeline</text>
+  <text x="56" y="96" class="font subtitle">Eliminates rushed audio at tight cues (e.g. 0:14–0:20) via dead-air trimming &amp; elastic phrase-group scheduling</text>
+  <line x1="56" y1="118" x2="1544" y2="118" stroke="#27272a" stroke-width="1"/>
+
+  <!-- Row Label -->
+  <text x="56" y="156" class="mono stage-num">5-STAGE AUDIO TIMELINE PIPELINE  (app/audio_merger.py)</text>
+
+  <!-- 5 Stage Cards -->
+  <!-- Stage 1 -->
+  <rect x="56" y="176" width="268" height="224" class="card"/>
+  <text x="76" y="206" class="mono stage-num">STAGE 01</text>
+  <text x="76" y="232" class="font stage-title">Raw Cue Synthesis</text>
+  <line x1="76" y1="248" x2="304" y2="248" stroke="#27272a"/>
+  <text x="76" y="274" class="font body">• edge-tts MP3 per cue</text>
+  <text x="76" y="296" class="font body">• ~200 ms leading silence</text>
+  <text x="76" y="318" class="font body">• ~180 ms trailing silence</text>
+  <rect x="76" y="346" width="188" height="30" class="chip-warn"/>
+  <text x="90" y="365" class="mono" font-size="11.5" fill="#eab308">604.7s raw vs 519.9s SRT</text>
+
+  <!-- Stage 2 -->
+  <rect x="358" y="176" width="268" height="224" class="card"/>
+  <text x="378" y="206" class="mono stage-num">STAGE 02</text>
+  <text x="378" y="232" class="font stage-title">Decode &amp; Silence Trim</text>
+  <line x1="378" y1="248" x2="606" y2="248" stroke="#27272a"/>
+  <text x="378" y="274" class="font body">• ffmpeg → 24 kHz mono PCM</text>
+  <text x="378" y="296" class="mono body" fill="#d4d4d8">trim_pcm_silence()</text>
+  <text x="378" y="318" class="font body">• 25 ms pad + 8 ms linear fade</text>
+  <rect x="378" y="346" width="188" height="30" class="chip-ok"/>
+  <text x="392" y="365" class="mono" font-size="11.5" fill="#22c55e">44.2s dead air removed</text>
+
+  <!-- Stage 3 -->
+  <rect x="660" y="176" width="268" height="224" class="card"/>
+  <text x="680" y="206" class="mono stage-num">STAGE 03</text>
+  <text x="680" y="232" class="font stage-title">Elastic Phrase Grouping</text>
+  <line x1="680" y1="248" x2="908" y2="248" stroke="#27272a"/>
+  <text x="680" y="274" class="font body">• Merge cues with gap &lt; 1.0s</text>
+  <text x="680" y="296" class="font body">• Share trailing pause slack</text>
+  <text x="680" y="318" class="font body">• Borrow idle air before group</text>
+  <rect x="680" y="346" width="182" height="30" fill="#18181b" stroke="#3f3f46" rx="4"/>
+  <text x="694" y="365" class="mono" font-size="11.5" fill="#d4d4d8">Smooth phrase window</text>
+
+  <!-- Stage 4 -->
+  <rect x="962" y="176" width="268" height="224" class="card"/>
+  <text x="982" y="206" class="mono stage-num">STAGE 04</text>
+  <text x="982" y="232" class="font stage-title">Uniform Tempo Fit</text>
+  <line x1="982" y1="248" x2="1210" y2="248" stroke="#27272a"/>
+  <text x="982" y="274" class="font body">• ONE uniform ratio per group</text>
+  <text x="982" y="296" class="mono body" fill="#d4d4d8">chained ffmpeg atempo</text>
+  <text x="982" y="318" class="font body">• Natural speed cap: 1.32×</text>
+  <rect x="982" y="346" width="188" height="30" class="chip-ok"/>
+  <text x="996" y="365" class="mono" font-size="11.5" fill="#22c55e">Max 1.217× · 0 clipped</text>
+
+  <!-- Stage 5 -->
+  <rect x="1264" y="176" width="280" height="224" class="card"/>
+  <text x="1284" y="206" class="mono stage-num">STAGE 05</text>
+  <text x="1284" y="232" class="font stage-title">Exact Mix &amp; Mux</text>
+  <line x1="1284" y1="248" x2="1524" y2="248" stroke="#27272a"/>
+  <text x="1284" y="274" class="font body">• NumPy int32 sample mixing</text>
+  <text x="1284" y="296" class="font body">• apad + atrim to exact video ms</text>
+  <text x="1284" y="318" class="font body">• -c:v copy MP4 + Synced SRT</text>
+  <rect x="1284" y="346" width="194" height="30" class="chip-ok"/>
+  <text x="1298" y="365" class="mono" font-size="11.5" fill="#22c55e">Video Lock: Δ -3 ms</text>
+
+  <!-- Arrows -->
+  <line x1="324" y1="288" x2="358" y2="288" stroke="#d4d4d8" stroke-width="1.8" marker-end="url(#arr)"/>
+  <line x1="626" y1="288" x2="660" y2="288" stroke="#d4d4d8" stroke-width="1.8" marker-end="url(#arr)"/>
+  <line x1="928" y1="288" x2="962" y2="288" stroke="#d4d4d8" stroke-width="1.8" marker-end="url(#arr)"/>
+  <line x1="1230" y1="288" x2="1264" y2="288" stroke="#d4d4d8" stroke-width="1.8" marker-end="url(#arr)"/>
+
+  <!-- Comparison Section -->
+  <text x="56" y="458" class="mono stage-num">MEASURED BENCHMARK — 135-CUE DEMO SRT (0:11–0:22 TIGHT SEGMENT)</text>
+
+  <!-- BEFORE Card -->
+  <rect x="56" y="478" width="724" height="304" class="card"/>
+  <rect x="78" y="502" width="182" height="24" class="chip-red"/>
+  <text x="90" y="518" class="mono" font-size="11" font-weight="600" fill="#ef4444">BEFORE · RIGID PER-CUE</text>
+  <text x="758" y="519" text-anchor="end" class="mono" font-size="11.5" fill="#a1a1aa">Chaotic speed jumps</text>
+
+  <!-- Timeline axis -->
+  <line x1="78" y1="556" x2="758" y2="556" stroke="#27272a" stroke-width="1"/>
+  <text x="78" y="549" class="mono" font-size="10" fill="#71717a">10s</text>
+  <text x="248" y="549" class="mono" font-size="10" fill="#71717a">13s</text>
+  <text x="418" y="549" class="mono" font-size="10" fill="#71717a">16s</text>
+  <text x="588" y="549" class="mono" font-size="10" fill="#71717a">19s</text>
+  <text x="738" y="549" class="mono" font-size="10" fill="#71717a">22.5s</text>
+
+  <!-- Rigid bars -->
+  <rect x="166" y="576" width="164" height="44" rx="5" fill="#3f1518" stroke="#ef4444" stroke-width="1.2"/>
+  <text x="248" y="596" text-anchor="middle" class="mono" font-size="12" font-weight="600" fill="#fca5a5">Cue #4 · 1.75×</text>
+  <text x="248" y="611" text-anchor="middle" class="font" font-size="10.5" fill="#fecaca">clipped (needed 1.89×)</text>
+
+  <rect x="334" y="576" width="204" height="44" rx="5" fill="#382707" stroke="#eab308" stroke-width="1.2"/>
+  <text x="436" y="596" text-anchor="middle" class="mono" font-size="12" font-weight="600" fill="#fde047">Cue #5 · 1.49×</text>
+  <text x="436" y="611" text-anchor="middle" class="font" font-size="10.5" fill="#fef08a">sounds rushed at 0:14–0:18</text>
+
+  <rect x="562" y="576" width="102" height="44" rx="5" fill="#18181b" stroke="#52525b" stroke-width="1.2"/>
+  <text x="613" y="596" text-anchor="middle" class="mono" font-size="11.5" fill="#d4d4d8">#6 · 1.00×</text>
+  <text x="613" y="611" text-anchor="middle" class="font" font-size="10" fill="#a1a1aa">normal</text>
+
+  <rect x="668" y="576" width="90" height="44" rx="5" fill="#09090b" stroke="#3f3f46" stroke-dasharray="4 3"/>
+  <text x="713" y="602" text-anchor="middle" class="mono" font-size="10" fill="#71717a">1.65s gap</text>
+
+  <!-- Summary stats -->
+  <line x1="78" y1="654" x2="758" y2="654" stroke="#27272a"/>
+  <text x="78" y="684" class="mono" font-size="12" fill="#a1a1aa">Cues &gt; 1.25× speed:</text>
+  <text x="270" y="684" class="mono" font-size="13" font-weight="600" fill="#ef4444">63 / 135 cues</text>
+  <text x="78" y="712" class="mono" font-size="12" fill="#a1a1aa">Worst single cue:</text>
+  <text x="270" y="712" class="mono" font-size="13" font-weight="600" fill="#ef4444">2.35× (Cue #80)</text>
+  <text x="78" y="740" class="mono" font-size="12" fill="#a1a1aa">Dead air wasted:</text>
+  <text x="270" y="740" class="mono" font-size="13" font-weight="600" fill="#eab308">51.3 seconds (not trimmed)</text>
+
+  <!-- AFTER Card -->
+  <rect x="820" y="478" width="724" height="304" class="card"/>
+  <rect x="842" y="502" width="198" height="24" class="chip-ok"/>
+  <text x="854" y="518" class="mono" font-size="11" font-weight="600" fill="#22c55e">AFTER · ELASTIC SYNC</text>
+  <text x="1522" y="519" text-anchor="end" class="mono" font-size="11.5" fill="#a1a1aa">Uniform natural cadence</text>
+
+  <!-- Timeline axis -->
+  <line x1="842" y1="556" x2="1522" y2="556" stroke="#27272a" stroke-width="1"/>
+  <text x="842" y="549" class="mono" font-size="10" fill="#71717a">10s</text>
+  <text x="1012" y="549" class="mono" font-size="10" fill="#71717a">13s</text>
+  <text x="1182" y="549" class="mono" font-size="10" fill="#71717a">16s</text>
+  <text x="1352" y="549" class="mono" font-size="10" fill="#71717a">19s</text>
+  <text x="1502" y="549" class="mono" font-size="10" fill="#71717a">22.5s</text>
+
+  <!-- Smooth uniform elastic bars -->
+  <rect x="896" y="576" width="222" height="44" rx="5" fill="#052e16" stroke="#22c55e" stroke-width="1.2"/>
+  <text x="1007" y="596" text-anchor="middle" class="mono" font-size="12" font-weight="600" fill="#86efac">Cue #4 · 1.217×</text>
+  <text x="1007" y="611" text-anchor="middle" class="font" font-size="10.5" fill="#bbf7d0">10.99s → 15.20s (smooth)</text>
+
+  <rect x="1122" y="576" width="248" height="44" rx="5" fill="#052e16" stroke="#22c55e" stroke-width="1.2"/>
+  <text x="1246" y="596" text-anchor="middle" class="mono" font-size="12" font-weight="600" fill="#86efac">Cue #5 · 1.217×</text>
+  <text x="1246" y="611" text-anchor="middle" class="font" font-size="10.5" fill="#bbf7d0">15.25s → 19.95s (smooth)</text>
+
+  <rect x="1374" y="576" width="132" height="44" rx="5" fill="#052e16" stroke="#22c55e" stroke-width="1.2"/>
+  <text x="1440" y="596" text-anchor="middle" class="mono" font-size="11.5" font-weight="600" fill="#86efac">#6 · 1.217×</text>
+  <text x="1440" y="611" text-anchor="middle" class="font" font-size="10" fill="#bbf7d0">20.02 → 22.39s</text>
+
+  <!-- Summary stats -->
+  <line x1="842" y1="654" x2="1522" y2="654" stroke="#27272a"/>
+  <text x="842" y="684" class="mono" font-size="12" fill="#a1a1aa">Cues &gt; 1.25× speed:</text>
+  <text x="1034" y="684" class="mono" font-size="13" font-weight="600" fill="#22c55e">0 / 135 cues</text>
+  <text x="842" y="712" class="mono" font-size="12" fill="#a1a1aa">Max / Avg tempo:</text>
+  <text x="1034" y="712" class="mono" font-size="13" font-weight="600" fill="#22c55e">1.217× max  ·  1.107× avg</text>
+  <text x="842" y="740" class="mono" font-size="12" fill="#a1a1aa">Overlaps / Clipped:</text>
+  <text x="1034" y="740" class="mono" font-size="13" font-weight="600" fill="#22c55e">0 overlaps  ·  0 clipped (Δ -3ms)</text>
+
+  <!-- Footer -->
+  <line x1="56" y1="818" x2="1544" y2="818" stroke="#27272a"/>
+  <text x="56" y="850" class="mono footer-text">SwaraSRT · Exact Duration Sync Benchmark (te-IN-ShrutiNeural, 135 cues)</text>
+  <text x="1544" y="850" text-anchor="end" class="mono footer-text">Cues #1–#3 &amp; #7–#9 play at pure 1.000× natural speed</text>
+</svg>
