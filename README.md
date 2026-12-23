@@ -112,6 +112,21 @@ telugu-srt-voice-studio/
 └── run.bat
 ```
 
+## Free Cloud Deployment
+
+### Option 1: Render (Free Docker Web Service — No Credit Card)
+This repo includes [render.yaml](render.yaml) and a `${PORT:-8000}`-ready [Dockerfile](Dockerfile).
+
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/sivamohanbabu/telugu-srt-voice-studio)
+
+1. Click **Deploy to Render** above and sign in with GitHub (`sivamohanbabu`).
+2. Render automatically reads `render.yaml`, builds the Docker image, and gives you a live public `https://swarasrt-*.onrender.com` URL. *(Free tier sleeps after 15 min idle and wakes in ~30–60s.)*
+
+### Option 2: Koyeb (Free Container from Docker Hub)
+1. Sign in at https://app.koyeb.com → **Create Service** → **Docker**.
+2. Image: `docker.io/veludurthi/swarasrt:latest` · Port: `8000` · Health check: `/api/health`.
+3. Select the **Free** instance and click **Deploy**.
+
 ## Docker
 
 Pull and run the official prebuilt image from [Docker Hub](https://hub.docker.com/r/veludurthi/swarasrt):
