@@ -53,7 +53,7 @@ ZWJ = "\u200d"
 
 
 def _cache_key(text: str, src: str, tgt: str) -> str:
-    payload = f"tr_v3|{src}|{tgt}|{text.strip()}"
+    payload = f"tr_v4|{src}|{tgt}|{text.strip()}"
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:24]
 
 
@@ -90,10 +90,12 @@ def polish_indic_text(text: str, target_locale: str) -> str:
     out = (text or "")
     # Clean accidental separator leaks
     out = re.sub(r"\[\[\[?\s*SWT_SEP\s*\]?\]\]", " ", out, flags=re.IGNORECASE)
-    # Remove stray spaces before punctuation
-    out = re.sub(r"\s+([,.;:?!।])", r"\1", out)
+    # Remove stray spaces before punctuation (including Devanagari danda & Urdu comma)
+    out = re.sub(r"\s+([,.;:?!।॥،؟])", r"\1", out)
+    # Ensure a single space after sentence/clause punctuation when directly followed by a letter
+    out = re.sub(r"([,;।॥])([^\s\d\"')\]”’])", r"\1 \2", out)
     # Convert ZWNJ ONLY between Latin word and Indic suffix (e.g. "Linux\u200cకు" -> "Linux కు")
-    # while KEEPING native Telugu ZWNJ inside words like "సాఫ్ట్‌వేర్", "హార్డ్‌వేర్", "సిస్టమ్‌లో"!
+    # while KEEPING native ZWNJ inside words like "సాఫ్ట్‌వేర్", "హార్డ్‌వేర్", "సిస్టమ్‌లో"!
     if target_locale != "en-IN":
         out = re.sub(
             rf"([A-Za-z0-9])\s*{ZWNJ}*([\u0600-\u06FF\u0900-\u0DFF])",
@@ -148,8 +150,21 @@ def _group_cues_into_sentences(
     return groups
 
 
+# Short dangling connectors to avoid stranding at the very end of a subtitle cue
+DANGLING_WORDS = {
+    # English
+    "a", "an", "the", "and", "or", "but", "of", "to", "in", "on", "for", "with", "that", "which", "will",
+    # Telugu
+    "ఒక", "మరియు", "లేదా", "కానీ", "అనే", "అని", "ఈ", "ఆ",
+    # Hindi / Marathi
+    "एक", "और", "या", "लेकिन", "का", "की", "के", "में", "पर", "को", "से", "कि", "आणि", "किंवा",
+    # Tamil / Kannada / Malayalam
+    "ஒரு", "மற்றும்", "அல்லது", "ಆದರೆ", "ಮತ್ತು", "ಅಥವಾ", "ഒരു", "എന്ന", "കൂടി",
+}
+
+
 def _project_sentence_to_cues(translated: str, group: List[Cue]) -> List[str]:
-    """Split a translated full sentence back across `len(group)` cue slots cleanly."""
+    """Split a translated full sentence cleanly across `len(group)` cue slots without dangling words."""
     k = len(group)
     if k == 1:
         return [translated.strip()]
@@ -158,19 +173,15 @@ def _project_sentence_to_cues(translated: str, group: List[Cue]) -> List[str]:
     if not words:
         return [""] * k
     if len(words) <= k:
-        # Fewer translated words than cues: distribute 1 per cue, pad tail with empty or hold
-        out = [words[i] if i < len(words) else "" for i in range(k)]
-        # Avoid empty trailing cue by duplicating nothing — shift if needed
-        return [s or "..." for s in out]
+        return [words[i] if i < len(words) else "" for i in range(k)]
 
     # Weight each original cue by blended character length & duration share
     char_weights = [max(1, len(c.text.strip())) for c in group]
     dur_weights = [max(250, c.end_ms - c.start_ms) for c in group]
     c_sum = sum(char_weights)
     d_sum = sum(dur_weights)
-    weights = [0.65 * (cw / c_sum) + 0.35 * (dw / d_sum) for cw, dw in zip(char_weights, dur_weights)]
+    weights = [0.55 * (cw / c_sum) + 0.45 * (dw / d_sum) for cw, dw in zip(char_weights, dur_weights)]
 
-    # Compute ideal cumulative split word indices
     cuts: List[int] = [0]
     cum = 0.0
     for i in range(k - 1):
@@ -180,23 +191,25 @@ def _project_sentence_to_cues(translated: str, group: List[Cue]) -> List[str]:
         max_pos = len(words) - (k - 1 - i)
         ideal = max(min_pos, min(max_pos, ideal))
 
-        # Prefer natural punctuation boundary (comma, colon, semicolon, em-dash) within +/-2 words
         best = ideal
-        best_score = -1.0
+        best_score = -99.0
         lo = max(min_pos, ideal - 2)
         hi = min(max_pos, ideal + 2)
         for pos in range(lo, hi + 1):
             prev_word = words[pos - 1]
-            punct_bonus = 2.0 if re.search(r"[,;:—–\-।.?!]$", prev_word) else 0.0
+            punct_bonus = 2.4 if re.search(r"[,;:—–\-।॥.?!،؟]$", prev_word) else 0.0
+            bare_prev = re.sub(r"[,.;:?!।॥،؟\"'()]+$", "", prev_word).lower()
+            dangle_penalty = -1.6 if bare_prev in DANGLING_WORDS else 0.0
             dist_penalty = abs(pos - ideal) * 0.45
-            score = punct_bonus - dist_penalty
+            score = punct_bonus + dangle_penalty - dist_penalty
             if score > best_score:
                 best_score = score
                 best = pos
         cuts.append(best)
     cuts.append(len(words))
 
-    return [" ".join(words[cuts[i] : cuts[i + 1]]).strip() for i in range(k)]
+    pieces = [" ".join(words[cuts[i] : cuts[i + 1]]).strip() for i in range(k)]
+    return pieces
 
 
 class SRTTranslator:

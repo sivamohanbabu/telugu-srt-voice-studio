@@ -1896,6 +1896,8 @@ el.transRunBtn.addEventListener("click", async () => {
         target_locales: Array.from(state.transSelectedLocales),
         preserve_terms: terms,
         normalize_zwnj: el.normalizeZwnjToggle.checked,
+        video_id: state.videoAsset?.video_id || null,
+        scale_to_video: Boolean(state.videoAsset),
       }),
     });
     const data = await res.json();
@@ -1915,8 +1917,11 @@ el.transRunBtn.addEventListener("click", async () => {
     el.transZipBtn.href = data.zip_url;
     el.transZipBtn.classList.remove("hidden");
     el.transSendBatchBtn.classList.remove("hidden");
-    el.transStatusLabel.textContent = `Done! ${data.items.length} SRTs translated in ${fmtMs(data.elapsed_ms)}`;
-    toast(`Translated into ${data.items.length} Indian SRTs in ${fmtMs(data.elapsed_ms)}!`);
+    const lockInfo = data.video_locked_formatted
+      ? ` · video-locked ${data.video_locked_formatted}`
+      : "";
+    el.transStatusLabel.textContent = `Done! ${data.items.length} SRTs translated in ${fmtMs(data.elapsed_ms)}${lockInfo}`;
+    toast(`Translated into ${data.items.length} Indian SRTs in ${fmtMs(data.elapsed_ms)}${lockInfo}!`);
   } catch (err) {
     el.transStatusLabel.textContent = `Error: ${err.message}`;
     toast(`Translation error: ${err.message}`, 4500);

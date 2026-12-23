@@ -386,6 +386,8 @@ class TranslateSrtRequest(BaseModel):
     target_locales: List[str]
     preserve_terms: List[str] = Field(default_factory=list)
     normalize_zwnj: bool = True
+    video_id: Optional[str] = None
+    scale_to_video: bool = True
 
 
 class StreamCueRequest(BaseModel):
@@ -1386,6 +1388,13 @@ async def api_translate_srt(req: TranslateSrtRequest) -> dict:
     if not cues:
         raise HTTPException(status_code=400, detail="No valid subtitle cues found in the source SRT.")
 
+    # Align translated SRTs automatically to exact uploaded video length when present
+    video_asset = VIDEOS.get(req.video_id) if req.video_id else None
+    locked_video_ms: Optional[int] = None
+    if req.scale_to_video and video_asset and video_asset.info.get("duration_ms", 0) > 0:
+        locked_video_ms = int(video_asset.info["duration_ms"])
+        cues = scale_cues_to_duration(cues, locked_video_ms, preserve_lead_in=True)
+
     valid_locales = {l["locale"]: l for l in INDIAN_LANGUAGES}
     targets = [loc for loc in req.target_locales if loc in valid_locales]
     if not targets:
@@ -1431,6 +1440,8 @@ async def api_translate_srt(req: TranslateSrtRequest) -> dict:
         "trans_id": trans_id,
         "source_locale": req.source_locale,
         "source_cues": len(cues),
+        "video_locked_ms": locked_video_ms,
+        "video_locked_formatted": format_duration_precise(locked_video_ms) if locked_video_ms else None,
         "elapsed_ms": elapsed_ms,
         "zip_url": f"/api/translations/{trans_id}/zip",
         "items": items_out,
