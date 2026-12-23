@@ -1,0 +1,409 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SwaraSRT — Telugu SRT to Voice Studio</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Noto+Sans+Telugu:wght@400;500;600;700&display=swap"
+    rel="stylesheet"
+  />
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Studio Header -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <span></span><span></span><span></span><span></span>
+        </div>
+        <div>
+          <div class="brand-title">SwaraSRT <span class="brand-te">స్వర</span></div>
+          <div class="brand-sub">Low-Latency Telugu SRT → Neural Voice Studio</div>
+        </div>
+      </div>
+
+      <div class="topbar-status">
+        <span class="pill" id="engineStatusPill">
+          <span class="dot dot-ok"></span>
+          <span id="engineStatusText">Engine ready</span>
+        </span>
+        <span class="pill pill-mono" id="cacheStatusPill" title="Cached audio segments">
+          Cache: <strong id="cacheCount">0</strong> (<span id="cacheSize">0 MB</span>)
+        </span>
+        <button class="btn-ghost btn-sm" id="clearCacheBtn" type="button" title="Clear local TTS cache">
+          Clear cache
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Workspace -->
+    <main class="workspace">
+      <!-- Left Control Rail -->
+      <aside class="control-rail">
+        <!-- Voice Selection -->
+        <section class="panel">
+          <div class="panel-head">
+            <h2>Voice Profile</h2>
+            <span class="badge">te-IN Neural</span>
+          </div>
+
+          <div class="voice-grid" id="voiceGrid">
+            <button
+              class="voice-card active"
+              type="button"
+              data-voice="te-IN-ShrutiNeural"
+              id="voiceCardFemale"
+            >
+              <div class="voice-card-top">
+                <span class="voice-avatar avatar-female">F</span>
+                <div class="voice-meta">
+                  <div class="voice-name">Shruti <span class="te-inline">శ్రుతి</span></div>
+                  <div class="voice-gender">Female · Clear &amp; Warm</div>
+                </div>
+                <span class="voice-check" aria-hidden="true">✓</span>
+              </div>
+              <div class="voice-card-bottom">
+                <span class="voice-id">te-IN-ShrutiNeural</span>
+                <span
+                  class="sample-btn"
+                  role="button"
+                  tabindex="0"
+                  data-sample="te-IN-ShrutiNeural"
+                  title="Hear instant voice sample"
+                >▶ Sample</span>
+              </div>
+            </button>
+
+            <button
+              class="voice-card"
+              type="button"
+              data-voice="te-IN-MohanNeural"
+              id="voiceCardMale"
+            >
+              <div class="voice-card-top">
+                <span class="voice-avatar avatar-male">M</span>
+                <div class="voice-meta">
+                  <div class="voice-name">Mohan <span class="te-inline">మోహన్</span></div>
+                  <div class="voice-gender">Male · Deep &amp; Crisp</div>
+                </div>
+                <span class="voice-check" aria-hidden="true">✓</span>
+              </div>
+              <div class="voice-card-bottom">
+                <span class="voice-id">te-IN-MohanNeural</span>
+                <span
+                  class="sample-btn"
+                  role="button"
+                  tabindex="0"
+                  data-sample="te-IN-MohanNeural"
+                  title="Hear instant voice sample"
+                >▶ Sample</span>
+              </div>
+            </button>
+          </div>
+
+          <label class="toggle-row">
+            <input type="checkbox" id="dualVoiceToggle" />
+            <span class="toggle-ui"></span>
+            <span class="toggle-label">
+              Generate <strong>both Male &amp; Female</strong> for instant A/B compare
+            </span>
+          </label>
+        </section>
+
+        <!-- Synthesis Mode -->
+        <section class="panel">
+          <div class="panel-head">
+            <h2>Synthesis Mode</h2>
+            <span class="badge badge-teal" id="modeHintBadge">Fastest</span>
+          </div>
+
+          <div class="segmented" role="radiogroup" aria-label="Synthesis Mode">
+            <button
+              type="button"
+              class="seg-btn active"
+              data-mode="continuous"
+              id="modeContinuousBtn"
+            >
+              Continuous Flow
+            </button>
+            <button
+              type="button"
+              class="seg-btn"
+              data-mode="timeline"
+              id="modeTimelineBtn"
+            >
+              SRT Time-Synced
+            </button>
+          </div>
+          <p class="helper-text" id="modeDescription">
+            Groups adjacent cues into natural sentence chunks synthesized in parallel for minimal latency and smooth narration.
+          </p>
+
+          <label class="toggle-row hidden" id="autoFitRow">
+            <input type="checkbox" id="autoFitToggle" checked />
+            <span class="toggle-ui"></span>
+            <span class="toggle-label">Auto-fit speed if Telugu cue overflows slot</span>
+          </label>
+        </section>
+
+        <!-- Prosody & Speed -->
+        <section class="panel">
+          <div class="panel-head">
+            <h2>Prosody &amp; Latency</h2>
+            <button class="btn-link" type="button" id="resetProsodyBtn">Reset</button>
+          </div>
+
+          <div class="slider-group">
+            <div class="slider-label">
+              <span>Speaking Rate</span>
+              <span class="mono" id="rateVal">+0%</span>
+            </div>
+            <input type="range" id="rateSlider" min="-35" max="45" step="5" value="0" />
+          </div>
+
+          <div class="slider-group">
+            <div class="slider-label">
+              <span>Pitch</span>
+              <span class="mono" id="pitchVal">+0Hz</span>
+            </div>
+            <input type="range" id="pitchSlider" min="-25" max="25" step="1" value="0" />
+          </div>
+
+          <div class="slider-group">
+            <div class="slider-label">
+              <span>Volume</span>
+              <span class="mono" id="volumeVal">+0%</span>
+            </div>
+            <input type="range" id="volumeSlider" min="-30" max="30" step="5" value="0" />
+          </div>
+
+          <div class="slider-group">
+            <div class="slider-label">
+              <span>Parallel Workers</span>
+              <span class="mono" id="concurrencyVal">6×</span>
+            </div>
+            <input type="range" id="concurrencySlider" min="1" max="10" step="1" value="6" />
+          </div>
+
+          <label class="toggle-row">
+            <input type="checkbox" id="normalizeZwnjToggle" checked />
+            <span class="toggle-ui"></span>
+            <span class="toggle-label">Normalize ZWNJ (fix English+Telugu joins)</span>
+          </label>
+        </section>
+
+        <!-- Primary CTA -->
+        <div class="cta-stack">
+          <button class="btn-primary" id="generateBtn" type="button" disabled>
+            <span class="btn-spinner hidden" id="generateSpinner"></span>
+            <span id="generateBtnText">Generate Telugu Audio</span>
+          </button>
+          <button class="btn-secondary" id="exportSrtBtn" type="button" disabled>
+            Export Cleaned SRT
+          </button>
+        </div>
+      </aside>
+
+      <!-- Right Main Stage -->
+      <section class="main-stage">
+        <!-- Upload / Demo / Paste Bar -->
+        <div class="dropzone" id="dropzone">
+          <input type="file" id="srtFileInput" accept=".srt,.txt" hidden />
+          <div class="dropzone-left">
+            <div class="drop-icon" aria-hidden="true">↑</div>
+            <div>
+              <div class="drop-title" id="loadedFileTitle">
+                Drop your Telugu <code>.srt</code> file here
+              </div>
+              <div class="drop-sub" id="loadedFileSub">
+                Supports UTF-8 &amp; UTF-16 SRT · Instant parsing · Mixed Telugu + English preserved
+              </div>
+            </div>
+          </div>
+          <div class="dropzone-actions">
+            <button class="btn-secondary btn-sm" id="browseBtn" type="button">Browse SRT</button>
+            <button class="btn-secondary btn-sm" id="pasteOpenBtn" type="button">Paste Script</button>
+            <button class="btn-accent-soft btn-sm" id="loadDemoBtn" type="button">
+              Load Demo SRT
+            </button>
+          </div>
+        </div>
+
+        <!-- Telemetry KPI Strip -->
+        <div class="kpi-strip">
+          <div class="kpi">
+            <span class="kpi-label">Cues</span>
+            <span class="kpi-value" id="kpiCues">0</span>
+          </div>
+          <div class="kpi">
+            <span class="kpi-label">SRT Duration</span>
+            <span class="kpi-value" id="kpiDuration">00:00</span>
+          </div>
+          <div class="kpi">
+            <span class="kpi-label">First Audio (TTFA)</span>
+            <span class="kpi-value kpi-teal" id="kpiTtfa">—</span>
+          </div>
+          <div class="kpi">
+            <span class="kpi-label">Total Synth Time</span>
+            <span class="kpi-value" id="kpiElapsed">—</span>
+          </div>
+          <div class="kpi">
+            <span class="kpi-label">Cache Hit</span>
+            <span class="kpi-value kpi-indigo" id="kpiCacheHit">—</span>
+          </div>
+          <div class="kpi">
+            <span class="kpi-label">Output Size</span>
+            <span class="kpi-value" id="kpiSize">—</span>
+          </div>
+        </div>
+
+        <!-- Audio Player & Live Progress Card -->
+        <section class="player-card">
+          <div class="player-top">
+            <div class="player-title-group">
+              <span class="status-badge" id="jobStatusBadge">Idle</span>
+              <h2 id="playerTrackTitle">Ready to synthesize</h2>
+            </div>
+
+            <!-- Instant A/B Voice Switcher (appears when dual voice generated) -->
+            <div class="ab-switcher hidden" id="abSwitcher">
+              <span class="ab-label">A/B Voice</span>
+              <button class="ab-btn active" type="button" data-ab-voice="te-IN-ShrutiNeural">
+                Female · Shruti
+              </button>
+              <button class="ab-btn" type="button" data-ab-voice="te-IN-MohanNeural">
+                Male · Mohan
+              </button>
+            </div>
+          </div>
+
+          <!-- Progress & Chunk Map -->
+          <div class="progress-wrap hidden" id="progressWrap">
+            <div class="progress-meta">
+              <span id="progressLabel">Preparing chunks...</span>
+              <span class="mono" id="progressPct">0%</span>
+            </div>
+            <div class="progress-track">
+              <div class="progress-fill" id="progressFill" style="width: 0%"></div>
+            </div>
+            <div class="chunk-map" id="chunkMap" aria-label="Chunk synthesis status"></div>
+          </div>
+
+          <!-- Canvas Visualizer + Scrubber -->
+          <div class="wave-wrap">
+            <canvas id="waveformCanvas" height="64"></canvas>
+            <input
+              type="range"
+              id="seekBar"
+              class="seek-bar"
+              min="0"
+              max="100"
+              step="0.1"
+              value="0"
+              disabled
+            />
+          </div>
+
+          <!-- Player Controls -->
+          <div class="player-controls">
+            <div class="ctrl-left">
+              <button class="btn-icon" id="skipBackBtn" type="button" title="Back 5s" disabled>-5s</button>
+              <button class="btn-play" id="playPauseBtn" type="button" title="Play / Pause" disabled>
+                ▶
+              </button>
+              <button class="btn-icon" id="skipFwdBtn" type="button" title="Forward 5s" disabled>+5s</button>
+              <span class="time-readout mono">
+                <span id="currentTimeLabel">00:00</span> / <span id="totalTimeLabel">00:00</span>
+              </span>
+            </div>
+
+            <div class="ctrl-right">
+              <button
+                class="btn-accent-soft btn-sm hidden"
+                id="playEarlyBtn"
+                type="button"
+              >
+                ▶ Preview Chunk 1 Live
+              </button>
+              <select id="playbackSpeedSelect" class="speed-select" title="Playback speed">
+                <option value="0.75">0.75×</option>
+                <option value="1" selected>1.0×</option>
+                <option value="1.25">1.25×</option>
+                <option value="1.5">1.5×</option>
+                <option value="2">2.0×</option>
+              </select>
+              <a class="btn-secondary btn-sm disabled-link" id="downloadMp3Btn" href="#" download>
+                Download MP3
+              </a>
+              <a class="btn-secondary btn-sm hidden" id="downloadZipBtn" href="#" download>
+                Both (ZIP)
+              </a>
+            </div>
+          </div>
+
+          <audio id="mainAudio" crossorigin="anonymous" preload="auto"></audio>
+          <audio id="cueAudio" preload="none"></audio>
+        </section>
+
+        <!-- Interactive Cue Editor -->
+        <section class="cues-card">
+          <div class="cues-header">
+            <div class="cues-title">
+              <h2>Subtitle Cues</h2>
+              <span class="badge" id="cueFilterCount">0 shown</span>
+            </div>
+            <div class="cues-tools">
+              <input
+                type="search"
+                id="cueSearchInput"
+                class="search-input"
+                placeholder="Search Telugu or English cue..."
+              />
+              <button class="btn-ghost btn-sm" id="addCueBtn" type="button">+ Add Cue</button>
+            </div>
+          </div>
+
+          <div class="cue-list" id="cueList">
+            <div class="empty-state">
+              <div class="empty-icon">♪</div>
+              <div class="empty-title">No SRT loaded yet</div>
+              <p>
+                Click <strong>Load Demo SRT</strong> to try the attached
+                <code>What_is_Linux_GI_Ventures_te.srt</code> (135 Telugu cues), or drop your own file above.
+              </p>
+            </div>
+          </div>
+        </section>
+      </section>
+    </main>
+
+    <!-- Toast Notification -->
+    <div class="toast hidden" id="toast" role="status" aria-live="polite"></div>
+
+    <!-- Paste SRT Modal -->
+    <div class="modal-backdrop hidden" id="pasteModal">
+      <div class="modal">
+        <div class="modal-head">
+          <h3>Paste SRT or Telugu Text</h3>
+          <button class="btn-ghost btn-sm" id="pasteCloseBtn" type="button">✕</button>
+        </div>
+        <textarea
+          id="pasteTextarea"
+          class="paste-textarea"
+          placeholder="Paste raw .srt subtitle content OR plain Telugu lines (one sentence per line)..."
+        ></textarea>
+        <div class="modal-foot">
+          <button class="btn-ghost btn-sm" id="pasteCancelBtn" type="button">Cancel</button>
+          <button class="btn-primary btn-sm-inline" id="pasteApplyBtn" type="button">Parse &amp; Load</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="/static/app.js"></script>
+</body>
+</html>

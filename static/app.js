@@ -1,0 +1,902 @@
+// SwaraSRT — Interactive Telugu SRT to Voice Studio
+
+const state = {
+  filename: "telugu_audio.srt",
+  cues: [],
+  voice: "te-IN-ShrutiNeural",
+  mode: "continuous",
+  activeJobId: null,
+  activeJobVoices: [],
+  activePlaybackVoice: "te-IN-ShrutiNeural",
+  eventSource: null,
+  chunkChips: new Map(),
+  searchQuery: "",
+  activeCueIdx: null,
+  audioCtx: null,
+  analyser: null,
+  sourceConnected: false,
+  rafId: null,
+  toastTimer: null,
+  activeCueBtn: null,
+  earlyPreviewActive: false,
+};
+
+// Elements
+const el = {
+  engineStatusPill: document.getElementById("engineStatusPill"),
+  engineStatusText: document.getElementById("engineStatusText"),
+  cacheCount: document.getElementById("cacheCount"),
+  cacheSize: document.getElementById("cacheSize"),
+  clearCacheBtn: document.getElementById("clearCacheBtn"),
+
+  voiceCardFemale: document.getElementById("voiceCardFemale"),
+  voiceCardMale: document.getElementById("voiceCardMale"),
+  dualVoiceToggle: document.getElementById("dualVoiceToggle"),
+
+  modeContinuousBtn: document.getElementById("modeContinuousBtn"),
+  modeTimelineBtn: document.getElementById("modeTimelineBtn"),
+  modeHintBadge: document.getElementById("modeHintBadge"),
+  modeDescription: document.getElementById("modeDescription"),
+  autoFitRow: document.getElementById("autoFitRow"),
+  autoFitToggle: document.getElementById("autoFitToggle"),
+
+  rateSlider: document.getElementById("rateSlider"),
+  rateVal: document.getElementById("rateVal"),
+  pitchSlider: document.getElementById("pitchSlider"),
+  pitchVal: document.getElementById("pitchVal"),
+  volumeSlider: document.getElementById("volumeSlider"),
+  volumeVal: document.getElementById("volumeVal"),
+  concurrencySlider: document.getElementById("concurrencySlider"),
+  concurrencyVal: document.getElementById("concurrencyVal"),
+  normalizeZwnjToggle: document.getElementById("normalizeZwnjToggle"),
+  resetProsodyBtn: document.getElementById("resetProsodyBtn"),
+
+  generateBtn: document.getElementById("generateBtn"),
+  generateSpinner: document.getElementById("generateSpinner"),
+  generateBtnText: document.getElementById("generateBtnText"),
+  exportSrtBtn: document.getElementById("exportSrtBtn"),
+
+  dropzone: document.getElementById("dropzone"),
+  srtFileInput: document.getElementById("srtFileInput"),
+  loadedFileTitle: document.getElementById("loadedFileTitle"),
+  loadedFileSub: document.getElementById("loadedFileSub"),
+  browseBtn: document.getElementById("browseBtn"),
+  pasteOpenBtn: document.getElementById("pasteOpenBtn"),
+  loadDemoBtn: document.getElementById("loadDemoBtn"),
+
+  kpiCues: document.getElementById("kpiCues"),
+  kpiDuration: document.getElementById("kpiDuration"),
+  kpiTtfa: document.getElementById("kpiTtfa"),
+  kpiElapsed: document.getElementById("kpiElapsed"),
+  kpiCacheHit: document.getElementById("kpiCacheHit"),
+  kpiSize: document.getElementById("kpiSize"),
+
+  jobStatusBadge: document.getElementById("jobStatusBadge"),
+  playerTrackTitle: document.getElementById("playerTrackTitle"),
+  abSwitcher: document.getElementById("abSwitcher"),
+  progressWrap: document.getElementById("progressWrap"),
+  progressLabel: document.getElementById("progressLabel"),
+  progressPct: document.getElementById("progressPct"),
+  progressFill: document.getElementById("progressFill"),
+  chunkMap: document.getElementById("chunkMap"),
+
+  waveformCanvas: document.getElementById("waveformCanvas"),
+  seekBar: document.getElementById("seekBar"),
+  skipBackBtn: document.getElementById("skipBackBtn"),
+  playPauseBtn: document.getElementById("playPauseBtn"),
+  skipFwdBtn: document.getElementById("skipFwdBtn"),
+  currentTimeLabel: document.getElementById("currentTimeLabel"),
+  totalTimeLabel: document.getElementById("totalTimeLabel"),
+  playEarlyBtn: document.getElementById("playEarlyBtn"),
+  playbackSpeedSelect: document.getElementById("playbackSpeedSelect"),
+  downloadMp3Btn: document.getElementById("downloadMp3Btn"),
+  downloadZipBtn: document.getElementById("downloadZipBtn"),
+  mainAudio: document.getElementById("mainAudio"),
+  cueAudio: document.getElementById("cueAudio"),
+
+  cueFilterCount: document.getElementById("cueFilterCount"),
+  cueSearchInput: document.getElementById("cueSearchInput"),
+  addCueBtn: document.getElementById("addCueBtn"),
+  cueList: document.getElementById("cueList"),
+
+  pasteModal: document.getElementById("pasteModal"),
+  pasteTextarea: document.getElementById("pasteTextarea"),
+  pasteCloseBtn: document.getElementById("pasteCloseBtn"),
+  pasteCancelBtn: document.getElementById("pasteCancelBtn"),
+  pasteApplyBtn: document.getElementById("pasteApplyBtn"),
+  toast: document.getElementById("toast"),
+};
+
+// ---------- Utilities ----------
+
+function toast(msg, duration = 3000) {
+  el.toast.textContent = msg;
+  el.toast.classList.remove("hidden");
+  clearTimeout(state.toastTimer);
+  state.toastTimer = setTimeout(() => el.toast.classList.add("hidden"), duration);
+}
+
+function fmtTime(sec) {
+  if (!Number.isFinite(sec) || sec < 0) return "00:00";
+  const s = Math.floor(sec);
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const r = s % 60;
+  return h > 0
+    ? `${h}:${String(m).padStart(2, "0")}:${String(r).padStart(2, "0")}`
+    : `${String(m).padStart(2, "0")}:${String(r).padStart(2, "0")}`;
+}
+
+function fmtMs(ms) {
+  if (ms == null || !Number.isFinite(ms)) return "—";
+  return ms >= 1000 ? `${(ms / 1000).toFixed(2)}s` : `${Math.round(ms)}ms`;
+}
+
+function fmtBytes(bytes) {
+  if (!bytes) return "—";
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function msToShortTs(ms) {
+  const s = Math.floor(Math.max(0, ms) / 1000);
+  const m = Math.floor(s / 60);
+  const r = s % 60;
+  return `${String(m).padStart(2, "0")}:${String(r).padStart(2, "0")}`;
+}
+
+// ---------- Health & Cache ----------
+
+async function refreshHealth() {
+  try {
+    const res = await fetch("/api/health");
+    const data = await res.json();
+    const dot = el.engineStatusPill.querySelector(".dot");
+    dot.className = "dot dot-ok";
+    el.engineStatusText.textContent = data.ffmpeg_available
+      ? "Engine ready · ffmpeg synced"
+      : "Engine ready · Fast mode";
+    el.cacheCount.textContent = data.cache.cached_segments;
+    el.cacheSize.textContent = `${data.cache.cache_size_mb} MB`;
+  } catch {
+    const dot = el.engineStatusPill.querySelector(".dot");
+    dot.className = "dot dot-err";
+    el.engineStatusText.textContent = "Backend unreachable";
+  }
+}
+
+el.clearCacheBtn.addEventListener("click", async () => {
+  const res = await fetch("/api/cache", { method: "DELETE" });
+  const data = await res.json();
+  toast(`Cleared ${data.removed_files} cached segments.`);
+  refreshHealth();
+});
+
+// ---------- Voice & Mode Controls ----------
+
+function setVoice(voiceId) {
+  state.voice = voiceId;
+  [el.voiceCardFemale, el.voiceCardMale].forEach((card) => {
+    card.classList.toggle("active", card.dataset.voice === voiceId);
+  });
+}
+
+[el.voiceCardFemale, el.voiceCardMale].forEach((card) => {
+  card.addEventListener("click", (e) => {
+    if (e.target.closest(".sample-btn")) return;
+    setVoice(card.dataset.voice);
+  });
+});
+
+document.querySelectorAll(".sample-btn").forEach((btn) => {
+  btn.addEventListener("click", async (e) => {
+    e.stopPropagation();
+    const voiceId = btn.dataset.sample;
+    const orig = btn.textContent;
+    btn.textContent = "Loading…";
+    try {
+      const params = new URLSearchParams({
+        voice: voiceId,
+        rate_percent: el.rateSlider.value,
+        pitch_hz: el.pitchSlider.value,
+        volume_percent: el.volumeSlider.value,
+      });
+      el.mainAudio.pause();
+      el.cueAudio.src = `/api/preview?${params.toString()}&_=${Date.now()}`;
+      await el.cueAudio.play();
+      toast(`Playing ${voiceId.includes("Shruti") ? "Shruti (Female)" : "Mohan (Male)"} sample`);
+    } catch {
+      toast("Unable to play sample — check internet connection for neural voices.");
+    } finally {
+      setTimeout(() => { btn.textContent = orig; }, 450);
+    }
+  });
+});
+
+function setMode(mode) {
+  state.mode = mode;
+  el.modeContinuousBtn.classList.toggle("active", mode === "continuous");
+  el.modeTimelineBtn.classList.toggle("active", mode === "timeline");
+  if (mode === "continuous") {
+    el.modeHintBadge.textContent = "Fastest";
+    el.modeDescription.textContent =
+      "Groups adjacent cues into natural sentence chunks synthesized in parallel for minimal latency and smooth narration.";
+    el.autoFitRow.classList.add("hidden");
+  } else {
+    el.modeHintBadge.textContent = "Exact Sync";
+    el.modeDescription.textContent =
+      "Aligns every cue to its exact SRT start timestamp with optional tempo fitting so audio stays locked to video.";
+    el.autoFitRow.classList.remove("hidden");
+  }
+}
+
+el.modeContinuousBtn.addEventListener("click", () => setMode("continuous"));
+el.modeTimelineBtn.addEventListener("click", () => setMode("timeline"));
+
+function syncSliderLabels() {
+  const r = Number(el.rateSlider.value);
+  const p = Number(el.pitchSlider.value);
+  const v = Number(el.volumeSlider.value);
+  el.rateVal.textContent = `${r >= 0 ? "+" : ""}${r}%`;
+  el.pitchVal.textContent = `${p >= 0 ? "+" : ""}${p}Hz`;
+  el.volumeVal.textContent = `${v >= 0 ? "+" : ""}${v}%`;
+  el.concurrencyVal.textContent = `${el.concurrencySlider.value}×`;
+}
+
+[el.rateSlider, el.pitchSlider, el.volumeSlider, el.concurrencySlider].forEach((s) =>
+  s.addEventListener("input", syncSliderLabels)
+);
+
+el.resetProsodyBtn.addEventListener("click", () => {
+  el.rateSlider.value = 0;
+  el.pitchSlider.value = 0;
+  el.volumeSlider.value = 0;
+  el.concurrencySlider.value = 6;
+  syncSliderLabels();
+});
+
+// ---------- SRT Loading & Parsing ----------
+
+function applyParsedScript(data) {
+  state.filename = data.filename || "telugu_script.srt";
+  state.cues = data.cues || [];
+  el.loadedFileTitle.textContent = state.filename;
+  el.loadedFileSub.textContent = `${data.summary.cue_count} cues · ${data.summary.total_words} words · ${data.summary.total_chars.toLocaleString()} chars`;
+  el.kpiCues.textContent = data.summary.cue_count;
+  el.kpiDuration.textContent = data.summary.duration_formatted;
+  el.generateBtn.disabled = state.cues.length === 0;
+  el.exportSrtBtn.disabled = state.cues.length === 0;
+  renderCues();
+  toast(`Loaded ${state.cues.length} cues from ${state.filename}`);
+}
+
+async function uploadSrtFile(file) {
+  const fd = new FormData();
+  fd.append("file", file);
+  const norm = el.normalizeZwnjToggle.checked ? "true" : "false";
+  try {
+    const res = await fetch(`/api/parse-srt?normalize_zwnj=${norm}`, {
+      method: "POST",
+      body: fd,
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "Failed to parse SRT");
+    applyParsedScript(data);
+  } catch (err) {
+    toast(`Error: ${err.message}`);
+  }
+}
+
+el.browseBtn.addEventListener("click", () => el.srtFileInput.click());
+el.srtFileInput.addEventListener("change", (e) => {
+  if (e.target.files?.[0]) uploadSrtFile(e.target.files[0]);
+  e.target.value = "";
+});
+
+["dragenter", "dragover"].forEach((evt) => {
+  el.dropzone.addEventListener(evt, (e) => {
+    e.preventDefault();
+    el.dropzone.classList.add("dragover");
+  });
+});
+
+["dragleave", "drop"].forEach((evt) => {
+  el.dropzone.addEventListener(evt, (e) => {
+    e.preventDefault();
+    el.dropzone.classList.remove("dragover");
+  });
+});
+
+el.dropzone.addEventListener("drop", (e) => {
+  const file = e.dataTransfer?.files?.[0];
+  if (file) uploadSrtFile(file);
+});
+
+el.loadDemoBtn.addEventListener("click", async () => {
+  const norm = el.normalizeZwnjToggle.checked ? "true" : "false";
+  el.loadDemoBtn.textContent = "Loading…";
+  try {
+    const res = await fetch(`/api/demo-srt?normalize_zwnj=${norm}`);
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "Demo SRT unavailable");
+    applyParsedScript(data);
+  } catch (err) {
+    toast(`Error: ${err.message}`);
+  } finally {
+    el.loadDemoBtn.textContent = "Load Demo SRT";
+  }
+});
+
+// Paste Modal
+function closePasteModal() {
+  el.pasteModal.classList.add("hidden");
+}
+el.pasteOpenBtn.addEventListener("click", () => el.pasteModal.classList.remove("hidden"));
+el.pasteCloseBtn.addEventListener("click", closePasteModal);
+el.pasteCancelBtn.addEventListener("click", closePasteModal);
+el.pasteApplyBtn.addEventListener("click", async () => {
+  const content = el.pasteTextarea.value.trim();
+  if (!content) return toast("Please paste SRT or Telugu text first.");
+  try {
+    const res = await fetch("/api/parse-text", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        content,
+        normalize_zwnj: el.normalizeZwnjToggle.checked,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "Parse failed");
+    applyParsedScript(data);
+    closePasteModal();
+  } catch (err) {
+    toast(`Error: ${err.message}`);
+  }
+});
+
+// Export Cleaned SRT
+el.exportSrtBtn.addEventListener("click", async () => {
+  const res = await fetch("/api/export-srt", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ cues: state.cues }),
+  });
+  if (!res.ok) return toast("Failed to export SRT");
+  const blob = await res.blob();
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `${state.filename.replace(/\.srt$/i, "")}_cleaned.srt`;
+  a.click();
+  URL.revokeObjectURL(a.href);
+});
+
+// ---------- Cue List Rendering & Instant Cue Streaming ----------
+
+function renderCues() {
+  const q = state.searchQuery.trim().toLowerCase();
+  const visible = state.cues.filter(
+    (c) =>
+      !q ||
+      c.text.toLowerCase().includes(q) ||
+      String(c.index).includes(q)
+  );
+  el.cueFilterCount.textContent = `${visible.length} shown`;
+
+  if (state.cues.length === 0) {
+    el.cueList.innerHTML = `
+      <div class="empty-state">
+        <div class="empty-icon">♪</div>
+        <div class="empty-title">No SRT loaded yet</div>
+        <p>Click <strong>Load Demo SRT</strong> to load the attached Telugu Linux SRT, or drop a file above.</p>
+      </div>`;
+    return;
+  }
+
+  const frag = document.createDocumentFragment();
+  for (const cue of visible) {
+    const row = document.createElement("div");
+    row.className = "cue-row";
+    row.dataset.cueIndex = String(cue.index);
+    if (state.activeCueIdx === cue.index) row.classList.add("active-cue");
+
+    const meta = document.createElement("div");
+    meta.className = "cue-meta";
+    const num = document.createElement("span");
+    num.className = "cue-num";
+    num.textContent = `#${cue.index}`;
+    const tsBtn = document.createElement("button");
+    tsBtn.type = "button";
+    tsBtn.className = "cue-ts";
+    tsBtn.title = "Seek audio to this cue timestamp";
+    tsBtn.textContent = `${msToShortTs(cue.start_ms)} → ${msToShortTs(cue.end_ms)}`;
+    tsBtn.addEventListener("click", () => {
+      if (el.mainAudio.src && Number.isFinite(el.mainAudio.duration)) {
+        el.mainAudio.currentTime = Math.min(el.mainAudio.duration, cue.start_ms / 1000);
+        el.mainAudio.play().catch(() => {});
+      }
+    });
+    meta.append(num, tsBtn);
+
+    const ta = document.createElement("textarea");
+    ta.className = "cue-text";
+    ta.value = cue.text;
+    ta.rows = 2;
+    ta.addEventListener("input", () => {
+      cue.text = ta.value;
+    });
+
+    const actions = document.createElement("div");
+    actions.className = "cue-actions";
+
+    const vSel = document.createElement("select");
+    vSel.className = "cue-voice-select";
+    vSel.title = "Per-cue voice override";
+    vSel.innerHTML = `
+      <option value="">Auto</option>
+      <option value="te-IN-ShrutiNeural">F · Shruti</option>
+      <option value="te-IN-MohanNeural">M · Mohan</option>
+    `;
+    vSel.value = cue.voice || "";
+    vSel.addEventListener("change", () => {
+      cue.voice = vSel.value || null;
+    });
+
+    const playBtn = document.createElement("button");
+    playBtn.type = "button";
+    playBtn.className = "cue-play-btn";
+    playBtn.textContent = "▶ Stream";
+    playBtn.title = "Instant low-latency preview of this cue";
+    playBtn.addEventListener("click", () => streamSingleCue(cue, playBtn));
+
+    const delBtn = document.createElement("button");
+    delBtn.type = "button";
+    delBtn.className = "cue-del-btn";
+    delBtn.textContent = "✕";
+    delBtn.title = "Remove cue";
+    delBtn.addEventListener("click", () => {
+      state.cues = state.cues.filter((c) => c.index !== cue.index);
+      el.kpiCues.textContent = state.cues.length;
+      renderCues();
+    });
+
+    actions.append(vSel, playBtn, delBtn);
+    row.append(meta, ta, actions);
+    frag.appendChild(row);
+  }
+
+  el.cueList.innerHTML = "";
+  el.cueList.appendChild(frag);
+}
+
+el.cueSearchInput.addEventListener("input", () => {
+  state.searchQuery = el.cueSearchInput.value;
+  renderCues();
+});
+
+el.addCueBtn.addEventListener("click", () => {
+  const last = state.cues[state.cues.length - 1];
+  const nextIdx = last ? last.index + 1 : 1;
+  const start = last ? last.end_ms + 300 : 0;
+  state.cues.push({
+    index: nextIdx,
+    start_ms: start,
+    end_ms: start + 4000,
+    text: "కొత్త తెలుగు వాక్యం ఇక్కడ టైప్ చేయండి.",
+    voice: null,
+  });
+  el.kpiCues.textContent = state.cues.length;
+  el.generateBtn.disabled = false;
+  el.exportSrtBtn.disabled = false;
+  renderCues();
+  el.cueList.scrollTop = el.cueList.scrollHeight;
+});
+
+async function streamSingleCue(cue, btn) {
+  if (!cue.text.trim()) return;
+  if (state.activeCueBtn) {
+    state.activeCueBtn.classList.remove("playing");
+    state.activeCueBtn.textContent = "▶ Stream";
+  }
+  state.activeCueBtn = btn;
+  btn.textContent = "…";
+  btn.classList.add("playing");
+
+  const t0 = performance.now();
+  try {
+    el.mainAudio.pause();
+    const res = await fetch("/api/stream-cue", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        text: cue.text,
+        voice: cue.voice || state.voice,
+        rate_percent: Number(el.rateSlider.value),
+        pitch_hz: Number(el.pitchSlider.value),
+        volume_percent: Number(el.volumeSlider.value),
+        normalize_zwnj: el.normalizeZwnjToggle.checked,
+      }),
+    });
+    if (!res.ok) throw new Error("Cue stream failed");
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    el.cueAudio.src = url;
+    await el.cueAudio.play();
+    const latency = Math.round(performance.now() - t0);
+    btn.textContent = `■ ${latency}ms`;
+    el.cueAudio.onended = () => {
+      btn.classList.remove("playing");
+      btn.textContent = "▶ Stream";
+      URL.revokeObjectURL(url);
+    };
+    refreshHealth();
+  } catch (err) {
+    btn.classList.remove("playing");
+    btn.textContent = "▶ Stream";
+    toast(`Preview failed: ${err.message}`);
+  }
+}
+
+// ---------- Concurrent Synthesis Job + SSE ----------
+
+function setGeneratingUI(active) {
+  el.generateBtn.disabled = active || state.cues.length === 0;
+  el.generateSpinner.classList.toggle("hidden", !active);
+  el.generateBtnText.textContent = active ? "Synthesizing..." : "Generate Telugu Audio";
+}
+
+function setStatusBadge(status, label) {
+  el.jobStatusBadge.className = `status-badge ${status}`;
+  el.jobStatusBadge.textContent = label;
+}
+
+el.generateBtn.addEventListener("click", async () => {
+  if (!state.cues.length) return;
+  if (state.eventSource) {
+    state.eventSource.close();
+    state.eventSource = null;
+  }
+
+  state.earlyPreviewActive = false;
+  state.chunkChips.clear();
+  el.chunkMap.innerHTML = "";
+  el.progressWrap.classList.remove("hidden");
+  el.progressFill.style.width = "0%";
+  el.progressPct.textContent = "0%";
+  el.progressLabel.textContent = "Dispatching parallel TTS workers…";
+  el.playEarlyBtn.classList.add("hidden");
+  el.abSwitcher.classList.add("hidden");
+  el.downloadZipBtn.classList.add("hidden");
+  el.downloadMp3Btn.classList.add("disabled-link");
+  el.kpiTtfa.textContent = "—";
+  el.kpiElapsed.textContent = "—";
+  el.kpiCacheHit.textContent = "—";
+  el.kpiSize.textContent = "—";
+
+  setGeneratingUI(true);
+  setStatusBadge("running", "Running");
+
+  const payload = {
+    title: state.filename,
+    cues: state.cues.map((c) => ({
+      index: c.index,
+      start_ms: c.start_ms,
+      end_ms: c.end_ms,
+      text: c.text,
+      voice: c.voice || null,
+    })),
+    voice: state.voice,
+    mode: state.mode,
+    dual_voice: el.dualVoiceToggle.checked,
+    rate_percent: Number(el.rateSlider.value),
+    pitch_hz: Number(el.pitchSlider.value),
+    volume_percent: Number(el.volumeSlider.value),
+    concurrency: Number(el.concurrencySlider.value),
+    normalize_zwnj: el.normalizeZwnjToggle.checked,
+    auto_fit_tempo: el.autoFitToggle.checked,
+  };
+
+  try {
+    const res = await fetch("/api/jobs", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const job = await res.json();
+    if (!res.ok) throw new Error(job.detail || "Failed to start job");
+
+    state.activeJobId = job.job_id;
+    state.activeJobVoices = job.target_voices;
+    state.activePlaybackVoice = state.voice;
+    el.playerTrackTitle.textContent = `${state.filename} · ${
+      el.dualVoiceToggle.checked
+        ? "Male & Female"
+        : state.voice.includes("Shruti")
+        ? "Shruti (Female)"
+        : "Mohan (Male)"
+    }`;
+
+    subscribeJobEvents(job.job_id);
+  } catch (err) {
+    setGeneratingUI(false);
+    setStatusBadge("error", "Error");
+    el.progressLabel.textContent = err.message;
+    toast(`Error: ${err.message}`);
+  }
+});
+
+function updateChunkMap(lastChunk) {
+  if (!lastChunk) return;
+  const key = `${lastChunk.voice}_${lastChunk.chunk_index}`;
+  let chip = state.chunkChips.get(key);
+  if (!chip) {
+    chip = document.createElement("span");
+    chip.className = "chunk-chip";
+    state.chunkChips.set(key, chip);
+    el.chunkMap.appendChild(chip);
+  }
+  const tag = lastChunk.voice.includes("Shruti") ? "F" : "M";
+  chip.className = `chunk-chip ${lastChunk.cache_hit ? "hit" : "ready"}`;
+  chip.textContent = `${tag}${lastChunk.chunk_index + 1} · ${
+    lastChunk.cache_hit ? "cache" : `${Math.round(lastChunk.latency_ms)}ms`
+  }`;
+}
+
+function subscribeJobEvents(jobId) {
+  const es = new EventSource(`/api/jobs/${jobId}/events`);
+  state.eventSource = es;
+
+  es.addEventListener("progress", (evt) => {
+    const data = JSON.parse(evt.data);
+    el.progressFill.style.width = `${data.progress_pct}%`;
+    el.progressPct.textContent = `${data.progress_pct}%`;
+    el.progressLabel.textContent =
+      data.status === "merging"
+        ? "Merging lossless MP3 frames…"
+        : `Synthesized ${data.completed_chunks} / ${data.total_chunks} chunks`;
+    el.kpiElapsed.textContent = fmtMs(data.elapsed_ms);
+    if (data.first_audio_ms) el.kpiTtfa.textContent = fmtMs(data.first_audio_ms);
+    if (data.completed_chunks > 0) el.kpiCacheHit.textContent = `${data.cache_hit_pct}%`;
+    if (data.total_bytes > 0) el.kpiSize.textContent = fmtBytes(data.total_bytes);
+    if (data.first_chunk_ready && data.status === "running") {
+      el.playEarlyBtn.classList.remove("hidden");
+    }
+    updateChunkMap(data.last_chunk);
+  });
+
+  es.addEventListener("done", (evt) => {
+    const data = JSON.parse(evt.data);
+    es.close();
+    state.eventSource = null;
+    setGeneratingUI(false);
+    setStatusBadge("done", "Ready");
+    el.playEarlyBtn.classList.add("hidden");
+    el.progressFill.style.width = "100%";
+    el.progressPct.textContent = "100%";
+    el.progressLabel.textContent = `Complete · ${data.total_chunks} chunks in ${fmtMs(data.elapsed_ms)}`;
+
+    if (data.first_audio_ms) el.kpiTtfa.textContent = fmtMs(data.first_audio_ms);
+    el.kpiElapsed.textContent = fmtMs(data.elapsed_ms);
+    el.kpiCacheHit.textContent = `${data.cache_hit_pct}%`;
+    el.kpiSize.textContent = fmtBytes(data.total_bytes);
+
+    // Load final audio track
+    const primaryVoice = data.output_voices.includes(state.voice)
+      ? state.voice
+      : data.output_voices[0];
+    state.activePlaybackVoice = primaryVoice;
+    loadMainTrack(jobId, primaryVoice, false);
+
+    // Setup A/B voice switcher if both generated
+    if (data.output_voices.length > 1) {
+      el.abSwitcher.classList.remove("hidden");
+      document.querySelectorAll(".ab-btn").forEach((b) => {
+        b.classList.toggle("active", b.dataset.abVoice === primaryVoice);
+      });
+      el.downloadZipBtn.href = `/api/jobs/${jobId}/bundle`;
+      el.downloadZipBtn.classList.remove("hidden");
+    }
+
+    refreshHealth();
+    toast(`Audio ready in ${fmtMs(data.elapsed_ms)}! (TTFA ${fmtMs(data.first_audio_ms)})`);
+  });
+
+  es.addEventListener("error", (evt) => {
+    es.close();
+    state.eventSource = null;
+    setGeneratingUI(false);
+    setStatusBadge("error", "Error");
+    try {
+      const data = JSON.parse(evt.data);
+      el.progressLabel.textContent = `Error: ${data.error}`;
+      toast(`Generation error: ${data.error}`, 5000);
+    } catch {
+      el.progressLabel.textContent = "Connection lost during synthesis.";
+    }
+  });
+}
+
+el.playEarlyBtn.addEventListener("click", () => {
+  if (!state.activeJobId) return;
+  el.cueAudio.pause();
+  el.mainAudio.src = `/api/jobs/${state.activeJobId}/chunk/0`;
+  enablePlayerControls(true);
+  el.mainAudio.play().catch(() => {});
+  toast("Streaming Chunk 1 while remaining chunks finish in parallel!");
+});
+
+function loadMainTrack(jobId, voiceId, preservePosition) {
+  const prevTime = preservePosition ? el.mainAudio.currentTime : 0;
+  const wasPlaying = preservePosition && !el.mainAudio.paused;
+  const src = `/api/jobs/${jobId}/audio?voice=${encodeURIComponent(voiceId)}`;
+  el.mainAudio.src = src;
+  el.mainAudio.playbackRate = Number(el.playbackSpeedSelect.value);
+  el.downloadMp3Btn.href = `${src}&download=true`;
+  el.downloadMp3Btn.classList.remove("disabled-link");
+  enablePlayerControls(true);
+
+  if (preservePosition) {
+    el.mainAudio.addEventListener(
+      "loadedmetadata",
+      () => {
+        el.mainAudio.currentTime = Math.min(prevTime, el.mainAudio.duration || prevTime);
+        if (wasPlaying) el.mainAudio.play().catch(() => {});
+      },
+      { once: true }
+    );
+  }
+}
+
+document.querySelectorAll(".ab-btn").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const vid = btn.dataset.abVoice;
+    if (!state.activeJobId || vid === state.activePlaybackVoice) return;
+    state.activePlaybackVoice = vid;
+    document.querySelectorAll(".ab-btn").forEach((b) =>
+      b.classList.toggle("active", b.dataset.abVoice === vid)
+    );
+    loadMainTrack(state.activeJobId, vid, true);
+    toast(`Switched to ${vid.includes("Shruti") ? "Shruti (Female)" : "Mohan (Male)"}`);
+  });
+});
+
+// ---------- Audio Player & Live Waveform ----------
+
+function enablePlayerControls(enabled) {
+  el.playPauseBtn.disabled = !enabled;
+  el.skipBackBtn.disabled = !enabled;
+  el.skipFwdBtn.disabled = !enabled;
+  el.seekBar.disabled = !enabled;
+}
+
+function ensureAudioAnalyser() {
+  if (state.sourceConnected) return;
+  try {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return;
+    state.audioCtx = new Ctx();
+    state.analyser = state.audioCtx.createAnalyser();
+    state.analyser.fftSize = 128;
+    const srcNode = state.audioCtx.createMediaElementSource(el.mainAudio);
+    srcNode.connect(state.analyser);
+    state.analyser.connect(state.audioCtx.destination);
+    state.sourceConnected = true;
+  } catch {
+    // Graceful fallback to idle waveform
+  }
+}
+
+function drawWaveform() {
+  const canvas = el.waveformCanvas;
+  const ctx = canvas.getContext("2d");
+  const dpr = window.devicePixelRatio || 1;
+  const w = canvas.clientWidth;
+  const h = canvas.clientHeight;
+  if (canvas.width !== w * dpr || canvas.height !== h * dpr) {
+    canvas.width = w * dpr;
+    canvas.height = h * dpr;
+  }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+
+  const barCount = 64;
+  const gap = 3;
+  const barW = Math.max(2, (w - gap * (barCount - 1)) / barCount);
+  const progress =
+    el.mainAudio.duration > 0 ? el.mainAudio.currentTime / el.mainAudio.duration : 0;
+
+  let freq = null;
+  if (state.analyser && !el.mainAudio.paused) {
+    freq = new Uint8Array(state.analyser.frequencyBinCount);
+    state.analyser.getByteFrequencyData(freq);
+  }
+
+  for (let i = 0; i < barCount; i++) {
+    let amp = 0.16 + 0.12 * Math.sin(i * 0.45);
+    if (freq) {
+      const bin = freq[Math.floor((i / barCount) * freq.length)] || 0;
+      amp = Math.max(0.1, bin / 255);
+    }
+    const barH = Math.max(4, amp * (h - 8));
+    const x = i * (barW + gap);
+    const y = (h - barH) / 2;
+    const played = i / barCount <= progress;
+    ctx.fillStyle = played
+      ? "#14b8a6"
+      : !el.mainAudio.paused
+      ? "rgba(99, 102, 241, 0.55)"
+      : "rgba(148, 163, 184, 0.25)";
+    ctx.beginPath();
+    ctx.roundRect(x, y, barW, barH, 3);
+    ctx.fill();
+  }
+
+  state.rafId = requestAnimationFrame(drawWaveform);
+}
+
+el.playPauseBtn.addEventListener("click", async () => {
+  ensureAudioAnalyser();
+  if (state.audioCtx?.state === "suspended") await state.audioCtx.resume();
+  if (el.mainAudio.paused) {
+    el.cueAudio.pause();
+    el.mainAudio.play().catch(() => {});
+  } else {
+    el.mainAudio.pause();
+  }
+});
+
+el.skipBackBtn.addEventListener("click", () => {
+  el.mainAudio.currentTime = Math.max(0, el.mainAudio.currentTime - 5);
+});
+el.skipFwdBtn.addEventListener("click", () => {
+  el.mainAudio.currentTime = Math.min(el.mainAudio.duration || 0, el.mainAudio.currentTime + 5);
+});
+
+el.playbackSpeedSelect.addEventListener("change", () => {
+  el.mainAudio.playbackRate = Number(el.playbackSpeedSelect.value);
+});
+
+el.mainAudio.addEventListener("play", () => {
+  el.playPauseBtn.textContent = "❚❚";
+});
+el.mainAudio.addEventListener("pause", () => {
+  el.playPauseBtn.textContent = "▶";
+});
+el.mainAudio.addEventListener("loadedmetadata", () => {
+  el.totalTimeLabel.textContent = fmtTime(el.mainAudio.duration);
+});
+el.mainAudio.addEventListener("timeupdate", () => {
+  const cur = el.mainAudio.currentTime;
+  const dur = el.mainAudio.duration || 0;
+  el.currentTimeLabel.textContent = fmtTime(cur);
+  if (dur > 0) {
+    el.seekBar.value = ((cur / dur) * 100).toFixed(2);
+  }
+  highlightActiveCue(cur * 1000);
+});
+
+el.seekBar.addEventListener("input", () => {
+  if (el.mainAudio.duration > 0) {
+    el.mainAudio.currentTime = (Number(el.seekBar.value) / 100) * el.mainAudio.duration;
+  }
+});
+
+function highlightActiveCue(curMs) {
+  if (!state.cues.length) return;
+  const match = state.cues.find((c) => curMs >= c.start_ms && curMs <= c.end_ms);
+  const newIdx = match ? match.index : null;
+  if (newIdx === state.activeCueIdx) return;
+  state.activeCueIdx = newIdx;
+  document.querySelectorAll(".cue-row.active-cue").forEach((r) => r.classList.remove("active-cue"));
+  if (newIdx != null) {
+    const row = el.cueList.querySelector(`[data-cue-index="${newIdx}"]`);
+    if (row) {
+      row.classList.add("active-cue");
+    }
+  }
+}
+
+// Init
+syncSliderLabels();
+refreshHealth();
+drawWaveform();
