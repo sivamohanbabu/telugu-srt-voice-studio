@@ -10,7 +10,7 @@
     href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Noto+Sans+Telugu:wght@400;500;600;700&display=swap"
     rel="stylesheet"
   />
-  <link rel="stylesheet" href="/static/styles.css?v=3.2" />
+  <link rel="stylesheet" href="/static/styles.css?v=3.3" />
 </head>
 <body>
   <div class="app-shell">
@@ -565,12 +565,25 @@
         <section class="batch-card" id="batchCard">
           <div class="embed-header">
             <div>
-              <h2>Multi-Language Batch Studio</h2>
-              <p class="embed-sub">Upload separate <code>.srt</code> files for multiple Indian languages and generate all audio tracks in parallel using one shared high-speed worker pool.</p>
+              <h2>Multi-Language Batch Studio (Audio &amp; Videos → ZIP)</h2>
+              <p class="embed-sub">Upload <strong>1 shared video</strong> + <strong>multiple language <code>.srt</code> files</strong> and click once to generate every dubbed MP4 video (plus MP3s &amp; synced SRTs) in parallel and download all in one ZIP.</p>
             </div>
             <div class="card-badges">
               <span class="card-timer-badge mono" id="batchTimerBadge">Timer: —</span>
-              <span class="badge">Parallel · All-in-One ZIP</span>
+              <span class="badge">1 Video + Multi SRT → ZIP</span>
+            </div>
+          </div>
+
+          <div class="batch-video-bar" id="batchVideoBar">
+            <input type="file" id="batchVideoInput" accept=".mp4,.mov,.mkv,.webm,.m4v,.avi,video/*" hidden />
+            <div class="batch-video-info">
+              <div class="embed-picker-label">Optional: 1 Shared Video (for One-Click Multi-Language Video ZIP)</div>
+              <div class="embed-file-row">
+                <span class="embed-file-name" id="batchVideoName">No video selected — upload 1 video to generate all dubbed MP4s</span>
+                <button class="btn-secondary btn-sm" id="batchVideoChooseBtn" type="button">Choose Video</button>
+                <button class="btn-ghost btn-sm" id="batchUseTopVideoBtn" type="button" title="Reuse the video uploaded at the top of the studio">Use Top Video</button>
+                <button class="btn-ghost btn-sm hidden" id="batchVideoClearBtn" type="button" title="Remove shared video">✕</button>
+              </div>
             </div>
           </div>
 
@@ -599,12 +612,19 @@
               <span class="batch-ready-count mono" id="batchReadyCount">0 languages ready</span>
             </div>
             <div class="batch-footer-right">
+              <a class="btn-secondary btn-sm hidden" id="batchDownloadVideosZipBtn" href="#" download>
+                Download All Videos (ZIP)
+              </a>
               <a class="btn-secondary btn-sm hidden" id="batchDownloadZipBtn" href="#" download>
                 Download All (ZIP)
               </a>
-              <button class="btn-primary btn-sm-inline" id="batchRunBtn" type="button" disabled>
+              <button class="btn-secondary btn-sm" id="batchRunBtn" type="button" disabled>
                 <span class="btn-spinner hidden" id="batchSpinner"></span>
-                <span id="batchRunBtnText">Generate All Selected Languages</span>
+                <span id="batchRunBtnText">Generate All Audio</span>
+              </button>
+              <button class="btn-primary btn-sm-inline" id="batchGenVideosBtn" type="button" disabled title="Upload 1 video + 1 or more SRT files to generate every dubbed MP4 in one click">
+                <span class="btn-spinner hidden" id="batchVidSpinner"></span>
+                <span id="batchGenVideosBtnText">Generate All Videos (ZIP)</span>
               </button>
             </div>
           </div>
@@ -951,6 +971,6 @@
     </div>
   </div>
 
-  <script type="module" src="/static/app.js?v=3.2"></script>
+  <script type="module" src="/static/app.js?v=3.3"></script>
 </body>
 </html>

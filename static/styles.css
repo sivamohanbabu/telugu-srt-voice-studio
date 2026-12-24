@@ -1798,6 +1798,18 @@ input[type="range"]::-moz-range-thumb {
   font-weight: 600;
 }
 
+.batch-video-bar {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+  margin-bottom: 10px;
+}
+
+.batch-video-info {
+  width: 100%;
+}
+
 /* SRT Translator Card */
 .translate-card {
   background: var(--surface);

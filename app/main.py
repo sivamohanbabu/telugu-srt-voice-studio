@@ -303,6 +303,7 @@ class BatchJobState:
         done_chunks = sum(it.completed_chunks for it in self.items.values())
         cache_hits = sum(it.cache_hits for it in self.items.values())
         total_bytes = sum(it.total_bytes for it in self.items.values())
+        video_count = sum(len(it.muxed_videos) for it in self.items.values())
         total_cues = sum(it.cue_count for it in self.items.values())
         max_duration_ms = max((it.duration_ms for it in self.items.values()), default=0)
         hit_pct = round((cache_hits / done_chunks) * 100, 1) if done_chunks else 0.0
@@ -327,6 +328,7 @@ class BatchJobState:
             "cache_hits": cache_hits,
             "cache_hit_pct": hit_pct,
             "total_bytes": total_bytes,
+            "video_count": video_count,
             "first_audio_ms": round(self.first_audio_ms, 1) if self.first_audio_ms is not None else None,
             "elapsed_ms": round(elapsed, 1),
             "items": [self.items[iid].snapshot() for iid in self.order],
@@ -1425,6 +1427,8 @@ async def create_batch_job(req: BatchSynthesizeRequest) -> dict:
                         target_duration_ms=locked_target_ms,
                     )
                     st.muxed_videos[vid] = mp4_out
+                    if mp4_out.exists():
+                        st.total_bytes += mp4_out.stat().st_size
 
             st.finished_ms = (time.perf_counter() - st.started_at) * 1000.0
             st.status = "done"
@@ -1660,28 +1664,53 @@ async def get_batch_item_srt(batch_id: str, item_id: str) -> FileResponse:
     return FileResponse(st.synced_srt_path, media_type="text/plain; charset=utf-8", filename=fname, headers={"Content-Disposition": f'attachment; filename="{fname}"'})
 
 
+@app.get("/api/batch-jobs/{batch_id}/item/{item_id}/video")
+async def get_batch_item_video(
+    batch_id: str,
+    item_id: str,
+    voice: Optional[str] = Query(default=None),
+) -> FileResponse:
+    batch = BATCH_JOBS.get(batch_id)
+    if not batch or item_id not in batch.items:
+        raise HTTPException(status_code=404, detail="Batch item not found.")
+    st = batch.items[item_id]
+    vid = voice if (voice and voice in st.muxed_videos) else next(iter(st.muxed_videos.keys()), "")
+    vp = st.muxed_videos.get(vid)
+    if not vp or not vp.exists():
+        raise HTTPException(status_code=404, detail="Synced MP4 not ready yet.")
+    vm = get_voice_meta(vid)
+    fname = f"{st.locale}_{st.title}_{vm['gender'].lower()}_{vm['name'].replace(' ', '_')}_synced.mp4"
+    return FileResponse(vp, media_type="video/mp4", filename=fname, headers={"Content-Disposition": f'attachment; filename="{fname}"'})
+
+
 @app.get("/api/batch-jobs/{batch_id}/bundle")
-async def download_batch_bundle(batch_id: str) -> FileResponse:
+async def download_batch_bundle(
+    batch_id: str,
+    videos_only: bool = Query(default=False),
+) -> FileResponse:
     batch = BATCH_JOBS.get(batch_id)
     if not batch:
         raise HTTPException(status_code=404, detail="Batch job not found.")
-    zip_path = OUTPUT_DIR / f"batch_{batch_id}_all_languages.zip"
+    suffix = "videos_only" if videos_only else "all_languages"
+    zip_path = OUTPUT_DIR / f"batch_{batch_id}_{suffix}.zip"
+    dl_name = f"swarasrt_videos_{batch_id}.zip" if videos_only else f"swarasrt_batch_{batch_id}.zip"
     with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_STORED) as zf:
         for iid in batch.order:
             st = batch.items[iid]
-            for vid, p in st.output_files.items():
-                if p.exists():
-                    vm = get_voice_meta(vid)
-                    arc = f"{st.locale}/{st.title}_{vm['gender'].lower()}_{vm['name'].replace(' ', '_')}.mp3"
-                    zf.write(p, arcname=arc)
+            if not videos_only:
+                for vid, p in st.output_files.items():
+                    if p.exists():
+                        vm = get_voice_meta(vid)
+                        arc = f"{st.locale}/{st.title}_{vm['gender'].lower()}_{vm['name'].replace(' ', '_')}.mp3"
+                        zf.write(p, arcname=arc)
             for vid, vp in st.muxed_videos.items():
                 if vp.exists():
                     vm = get_voice_meta(vid)
                     arc = f"{st.locale}/{st.title}_{vm['gender'].lower()}_{vm['name'].replace(' ', '_')}_synced.mp4"
                     zf.write(vp, arcname=arc)
-            if st.synced_srt_path and st.synced_srt_path.exists():
+            if not videos_only and st.synced_srt_path and st.synced_srt_path.exists():
                 zf.write(st.synced_srt_path, arcname=f"{st.locale}/{st.title}_synced.srt")
-    return FileResponse(zip_path, media_type="application/zip", filename=f"swarasrt_batch_{batch_id}.zip")
+    return FileResponse(zip_path, media_type="application/zip", filename=dl_name)
 
 
 # ---------- Free Script/SRT + Audio -> Exact-Frame Video Generator ----------

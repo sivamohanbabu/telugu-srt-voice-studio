@@ -592,6 +592,107 @@ def test_exact_frame_video_generator(tmp_path: Path):
     tp = Path(rep["thumbnail_path"])
     assert tp.exists() and tp.stat().st_size > 5000
 
+
+def test_multi_srt_one_video_zip(tmp_path: Path):
+    import io
+    import subprocess
+    import time
+    import zipfile
+    import app.main as main_mod
+
+    ff = get_ffmpeg_exe()
+    if not ff:
+        return
+
+    src_video = tmp_path / "shared.mp4"
+    fake_mp3 = tmp_path / "voice.mp3"
+    subprocess.run(
+        [
+            ff, "-y", "-hide_banner", "-loglevel", "error",
+            "-f", "lavfi", "-i", "color=c=0xffffff:s=320x180:d=3:r=25",
+            "-f", "lavfi", "-i", "sine=frequency=330:duration=3",
+            "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest",
+            str(src_video),
+        ],
+        check=True,
+    )
+    subprocess.run(
+        [
+            ff, "-y", "-hide_banner", "-loglevel", "error",
+            "-f", "lavfi", "-i", "sine=frequency=520:duration=3",
+            "-ar", "24000", "-ac", "1", "-b:a", "48k",
+            str(fake_mp3),
+        ],
+        check=True,
+    )
+
+    orig_fn = main_mod.engine.synthesize_to_file
+
+    async def fake_synth(text, voice, **kwargs):
+        return fake_mp3, True, 1.0, fake_mp3.stat().st_size
+
+    main_mod.engine.synthesize_to_file = fake_synth
+    try:
+        with TestClient(app) as client:
+            up = client.post(
+                "/api/upload-video",
+                files={"file": ("shared.mp4", src_video.read_bytes(), "video/mp4")},
+            )
+            assert up.status_code == 200
+            vid_id = up.json()["video_id"]
+
+            r = client.post(
+                "/api/batch-jobs",
+                json={
+                    "items": [
+                        {"locale": "te-IN", "title": "demo_te.srt", "voice": "te-IN-ShrutiNeural", "dual_voice": False, "srt_content": "1\n00:00:00,000 --> 00:00:03,000\nనమస్కారం!\n"},
+                        {"locale": "hi-IN", "title": "demo_hi.srt", "voice": "hi-IN-SwaraNeural", "dual_voice": False, "srt_content": "1\n00:00:00,000 --> 00:00:03,000\nनमस्ते!\n"},
+                    ],
+                    "mode": "continuous",
+                    "global_concurrency": 4,
+                    "video_id": vid_id,
+                    "mux_video": True,
+                },
+            )
+            assert r.status_code == 200
+            batch_id = r.json()["batch_id"]
+
+            snap = None
+            for _ in range(80):
+                snap = client.get(f"/api/batch-jobs/{batch_id}").json()
+                if snap["status"] in ("done", "error"):
+                    break
+                time.sleep(0.1)
+
+            assert snap["status"] == "done", f"Unexpected snap: {snap}"
+            assert snap["video_count"] == 2
+
+            # Verify individual MP4 endpoint
+            it0 = snap["items"][0]
+            rv = client.get(f"/api/batch-jobs/{batch_id}/item/{it0['item_id']}/video")
+            assert rv.status_code == 200 and rv.headers["content-type"] == "video/mp4"
+
+            # Verify videos_only ZIP contains ONLY the 2 MP4s
+            rz_v = client.get(f"/api/batch-jobs/{batch_id}/bundle?videos_only=true")
+            assert rz_v.status_code == 200
+            with zipfile.ZipFile(io.BytesIO(rz_v.content)) as zf:
+                vnames = zf.namelist()
+            assert len(vnames) == 2 and all(n.endswith("_synced.mp4") for n in vnames)
+            assert any(n.startswith("te-IN/") for n in vnames) and any(n.startswith("hi-IN/") for n in vnames)
+
+            # Verify full bundle ZIP contains MP3 + MP4 + SRT
+            rz_all = client.get(f"/api/batch-jobs/{batch_id}/bundle")
+            assert rz_all.status_code == 200
+            with zipfile.ZipFile(io.BytesIO(rz_all.content)) as zf:
+                anames = zf.namelist()
+            assert sum(1 for n in anames if n.endswith(".mp4")) == 2
+            assert sum(1 for n in anames if n.endswith(".mp3")) == 2
+            assert sum(1 for n in anames if n.endswith("_synced.srt")) == 2
+
+            client.delete(f"/api/videos/{vid_id}")
+    finally:
+        main_mod.engine.synthesize_to_file = orig_fn
+
     # 3. Verify API /api/video-gen/plan endpoint
     client = TestClient(app)
     srt_txt = (
