@@ -978,11 +978,17 @@ async def create_job(req: SynthesizeRequest) -> dict:
                         },
                     )
 
+                vmeta = get_voice_meta(vid)
+                v_locale = vmeta["locale"]
+                sync_prof = get_language_sync_profile(v_locale)
+                eff_rate = max(-50, min(80, int(req.rate_percent) + int(sync_prof.get("native_rate_offset", 0))))
+                eff_max_tempo = float(req.max_tempo) if req.max_tempo is not None else float(sync_prof["default_max_tempo"])
+                eff_min_tempo = float(sync_prof.get("min_tempo", 0.90))
                 results = await engine.synthesize_chunks_parallel(
                     chunks,
                     vid,
                     concurrency=req.concurrency,
-                    rate_percent=req.rate_percent,
+                    rate_percent=eff_rate,
                     pitch_hz=req.pitch_hz,
                     volume_percent=req.volume_percent,
                     on_chunk_done=on_done,
@@ -992,11 +998,6 @@ async def create_job(req: SynthesizeRequest) -> dict:
                 job.status = "merging"
                 job.publish("progress", job.snapshot())
 
-                vmeta = get_voice_meta(vid)
-                v_locale = vmeta["locale"]
-                sync_prof = get_language_sync_profile(v_locale)
-                eff_max_tempo = float(req.max_tempo) if req.max_tempo is not None else float(sync_prof["default_max_tempo"])
-                eff_min_tempo = float(sync_prof.get("min_tempo", 0.90))
                 voice_tag = f"{vmeta['gender'].lower()}_{vmeta['name'].replace(' ', '_')}"
                 out_path = OUTPUT_DIR / f"{job_id}_{safe_title}_{voice_tag}.mp3"
 
@@ -1388,10 +1389,11 @@ async def create_batch_job(req: BatchSynthesizeRequest) -> dict:
 
                 async def synth_one(ch: TextChunk):
                     async with global_sem:
+                        eff_item_rate = max(-50, min(80, int(item_rate) + int(item_prof.get("native_rate_offset", 0))))
                         path, hit, lat_ms, sz = await engine.synthesize_to_file(
                             ch.text,
                             vid,
-                            rate_percent=item_rate,
+                            rate_percent=eff_item_rate,
                             pitch_hz=req.pitch_hz,
                             volume_percent=req.volume_percent,
                         )

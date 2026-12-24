@@ -398,7 +398,7 @@ def _fit_continuous_duration_sync(
                 raw_pcm, sample_rate=sample_rate, threshold=thresh, pad_ms=pad_ms
             )
             silence_trimmed_ms += edge_ms
-            compact_ms = int(prof.get("compact_internal_ms", 0) or 0)
+            compact_ms = int(prof.get("continuous_compact_ms", prof.get("compact_internal_ms", 0)) or 0)
             if compact_ms > 0:
                 trimmed_pcm, int_ms = compact_internal_silences_pcm(
                     trimmed_pcm,
@@ -570,6 +570,7 @@ def _build_timeline_sync(
     compact_internal_ms = int(prof.get("compact_internal_ms", 0) or 0)
     split_gap_ms = int(prof.get("split_gap_ms", 1000))
     min_gap_ms = int(prof.get("min_gap_ms", 40))
+    max_borrow_ms = int(prof.get("max_borrow_ms", 1400))
 
     segments = sorted(segments, key=lambda s: (s["start_ms"], s["index"]))
     output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -724,7 +725,7 @@ def _build_timeline_sync(
                     idle_before_ms = max(0, group_start_ms - prev_group_end_ms - 350)
                     if auto_fit_tempo and needed_speech_ms > avail_ms and idle_before_ms > 250:
                         shortfall_ms = needed_speech_ms - avail_ms
-                        borrow_ms = min(shortfall_ms, int(idle_before_ms * 0.6), 1400)
+                        borrow_ms = min(shortfall_ms, int(idle_before_ms * 0.6), max_borrow_ms)
                         effective_start_ms = max(earliest_allowed, group_start_ms - borrow_ms)
                         avail_ms = max(250, group_end_limit_ms - effective_start_ms)
 

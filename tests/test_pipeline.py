@@ -723,13 +723,17 @@ def test_multilingual_detect_and_per_language_sync_profiles():
     assert detect_locale_from_text("السلام علیکم! یہ اردو ٹیسٹ ہے۔") == "ur-IN"
     assert detect_locale_from_text("Welcome to Linux and open source systems.") == "en-IN"
 
-    # Telugu must stay completely untouched by Gujarati/English pause compaction!
+    # Telugu must stay completely untouched; Gujarati uses native neural rate + breath-preserving pauses!
     te = get_language_sync_profile("te-IN")
     gu = get_language_sync_profile("gu-IN")
     en = get_language_sync_profile("en-IN")
     assert te["compact_internal_ms"] == 0 and te["continuous_trim_edges"] is False
-    assert gu["compact_internal_ms"] > 0 and gu["continuous_trim_edges"] is True
-    assert en["continuous_trim_edges"] is True
+    assert te.get("native_rate_offset", 0) == 0
+    assert gu["compact_internal_ms"] == 0 and gu["continuous_trim_edges"] is True
+    assert gu.get("native_rate_offset", 0) == 25
+    assert gu["max_borrow_ms"] == 200
+    assert gu["split_gap_ms"] == 250
+    assert en["continuous_trim_edges"] is True and en.get("native_rate_offset", 0) == 0
 
     # Verify compact_internal_silences_pcm trims long dead internal silence safely
     sr = 24000

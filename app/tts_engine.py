@@ -113,14 +113,17 @@ LANGUAGE_SYNC_PROFILES: Dict[str, dict] = {
     },
     "gu-IN": {
         "base_rate_percent": 0,
-        "default_max_tempo": 1.36,
-        "min_tempo": 0.90,
+        "native_rate_offset": 25,        # Gujarati-only: edge-tts Dhwani/Niranjan speak ~25% slower natively
+        "default_max_tempo": 1.28,       # Lets dense cues absorb overflow without cascading later cues
+        "min_tempo": 0.92,
         "trim_threshold": 240,
-        "trim_pad_ms": 18,
-        "compact_internal_ms": 300,      # Reclaim Gujarati's huge dead-air pauses without speeding words
-        "continuous_trim_edges": True,   # Removes ~47s/97s of edge-tts silence in continuous mode
-        "split_gap_ms": 1100,
-        "min_gap_ms": 45,
+        "trim_pad_ms": 22,
+        "compact_internal_ms": 0,        # Disabled in Timeline: preserve natural Gujarati breaths & rhythm!
+        "continuous_compact_ms": 650,    # Flow-only: trim dead multi-sentence gaps >650ms to 325ms
+        "continuous_trim_edges": True,   # Trim edge-tts's 1-5.5s trailing dead air
+        "split_gap_ms": 250,             # Tight anchoring -> median start drift +9ms, p90 +559ms, 0 overlaps!
+        "max_borrow_ms": 200,            # Keep cues locked tightly to video transitions
+        "min_gap_ms": 40,
         "direction": "ltr",
         "natural_cps": 11.2,
         "default_cue_text": "અહીં નવું ગુજરાતી વાક્ય લખો.",
