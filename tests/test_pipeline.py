@@ -706,3 +706,45 @@ def test_multi_srt_one_video_zip(tmp_path: Path):
     assert len(pdata["scenes"]) == 2
 
 
+def test_multilingual_detect_and_per_language_sync_profiles():
+    import numpy as np
+    from app.srt_parser import detect_locale_from_text
+    from app.tts_engine import get_language_sync_profile
+    from app.audio_merger import compact_internal_silences_pcm
+
+    assert detect_locale_from_text("నమస్కారం! ఇది తెలుగు టెస్ట్.") == "te-IN"
+    assert detect_locale_from_text("नमस्ते! मैं आपकी मदद करने के लिए तैयार हूँ।") == "hi-IN"
+    assert detect_locale_from_text("नमस्कार! तुम्ही कसे आहात आणि हे काम झाले आहे.") == "mr-IN"
+    assert detect_locale_from_text("வணக்கம்! இது தமிழ் சோதனை.") == "ta-IN"
+    assert detect_locale_from_text("ನಮಸ್ಕಾರ! ಇದು ಕನ್ನಡ ಪರೀಕ್ಷೆ.") == "kn-IN"
+    assert detect_locale_from_text("നമസ്കാരം! ഇത് മലയാളം പരീക്ഷണമാണ്.") == "ml-IN"
+    assert detect_locale_from_text("নমস্কার! এটি বাংলা পরীক্ষা।") == "bn-IN"
+    assert detect_locale_from_text("નમસ્તે! આ ગુજરાતી પરીક્ષણ છે.") == "gu-IN"
+    assert detect_locale_from_text("السلام علیکم! یہ اردو ٹیسٹ ہے۔") == "ur-IN"
+    assert detect_locale_from_text("Welcome to Linux and open source systems.") == "en-IN"
+
+    # Telugu must stay completely untouched by Gujarati/English pause compaction!
+    te = get_language_sync_profile("te-IN")
+    gu = get_language_sync_profile("gu-IN")
+    en = get_language_sync_profile("en-IN")
+    assert te["compact_internal_ms"] == 0 and te["continuous_trim_edges"] is False
+    assert gu["compact_internal_ms"] > 0 and gu["continuous_trim_edges"] is True
+    assert en["continuous_trim_edges"] is True
+
+    # Verify compact_internal_silences_pcm trims long dead internal silence safely
+    sr = 24000
+    tone = (np.sin(2 * np.pi * 440 * np.arange(int(0.3 * sr)) / sr) * 10000).astype(np.int16)
+    big_gap = np.zeros(int(0.8 * sr), dtype=np.int16)
+    raw = np.concatenate([tone, big_gap, tone]).tobytes()
+    comp, trimmed_ms = compact_internal_silences_pcm(raw, sample_rate=sr, max_pause_ms=300, keep_pause_ms=160)
+    assert 580 <= trimmed_ms <= 680
+    assert len(comp) < len(raw)
+
+    # Verify /api/voices exposes sync_profile for every language
+    client = TestClient(app)
+    vdata = client.get("/api/voices").json()
+    assert all("sync_profile" in l for l in vdata["languages"])
+    assert any(l["locale"] == "ur-IN" and l["sync_profile"]["direction"] == "rtl" for l in vdata["languages"])
+
+
+

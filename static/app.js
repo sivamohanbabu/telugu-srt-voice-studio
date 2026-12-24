@@ -1,7 +1,7 @@
-// SwaraSRT — Interactive Telugu SRT to Voice Studio
+// SwaraSRT — Interactive Multilingual Indian SRT to Voice Studio
 
 const state = {
-  filename: "telugu_audio.srt",
+  filename: "swarasrt_audio.srt",
   cues: [],
   languages: [],
   voices: [],
@@ -587,6 +587,64 @@ function getVoiceMeta(voiceId) {
   };
 }
 
+function getLanguageSyncProfile(locale = state.locale) {
+  const lang = state.languages.find((l) => l.locale === locale);
+  return (
+    lang?.sync_profile || {
+      base_rate_percent: 0,
+      default_max_tempo: 1.25,
+      min_tempo: 0.9,
+      direction: locale === "ur-IN" ? "rtl" : "ltr",
+      default_cue_text: "Enter a new subtitle sentence here.",
+    }
+  );
+}
+
+function detectLocaleFromContent(text) {
+  if (!text) return null;
+  const ranges = [
+    ["te-IN", 0x0c00, 0x0c7f],
+    ["gu-IN", 0x0a80, 0x0aff],
+    ["kn-IN", 0x0c80, 0x0cff],
+    ["ta-IN", 0x0b80, 0x0bff],
+    ["ml-IN", 0x0d00, 0x0d7f],
+    ["bn-IN", 0x0980, 0x09ff],
+    ["ur-IN", 0x0600, 0x06ff],
+  ];
+  const counts = Object.fromEntries(ranges.map(([loc]) => [loc, 0]));
+  let dev = 0;
+  let latin = 0;
+  const sample = text.slice(0, 4000);
+  for (let i = 0; i < sample.length; i += 1) {
+    const cp = sample.charCodeAt(i);
+    if (cp >= 0x0900 && cp <= 0x097f) dev += 1;
+    else if ((cp >= 0x41 && cp <= 0x5a) || (cp >= 0x61 && cp <= 0x7a)) latin += 1;
+    else {
+      for (const [loc, lo, hi] of ranges) {
+        if (cp >= lo && cp <= hi) {
+          counts[loc] += 1;
+          break;
+        }
+      }
+    }
+  }
+  let bestLoc = "en-IN";
+  let bestCount = 0;
+  for (const [loc, c] of Object.entries(counts)) {
+    if (c > bestCount) {
+      bestCount = c;
+      bestLoc = loc;
+    }
+  }
+  const mrRx = /(आहे|आहेत|नाही|तुम्ही|आम्ही|आणि|किंवा|झाले|मध्ये|करायचे|तुमची|तुमच्या)/;
+  if (bestCount >= dev && bestCount >= 5) return bestLoc;
+  if (dev >= 5) return mrRx.test(sample) ? "mr-IN" : "hi-IN";
+  if (bestCount > 0 && bestCount >= latin * 0.2) return bestLoc;
+  if (dev > 0 && dev >= latin * 0.2) return mrRx.test(sample) ? "mr-IN" : "hi-IN";
+  if (latin >= 10) return "en-IN";
+  return null;
+}
+
 function getLocaleVoices(locale = state.locale) {
   return state.voices.filter((v) => v.locale === locale);
 }
@@ -642,6 +700,16 @@ function applyLocale(locale, preferredVoiceId = null) {
       : locVoices[0].id;
   state.voice = nextVoice;
   el.voiceSelect.value = nextVoice;
+
+  // Apply this language's calibrated max-tempo ceiling (independent per locale!)
+  const prof = getLanguageSyncProfile(locale);
+  if (el.maxTempoSlider && prof.default_max_tempo) {
+    el.maxTempoSlider.value = String(prof.default_max_tempo);
+    syncSliderLabels();
+  }
+  if (el.videoOverlayCaption) {
+    el.videoOverlayCaption.setAttribute("dir", prof.direction || "ltr");
+  }
 
   renderVoiceCards(locVoices);
   // Update button label cleanly to reflect language when idle
@@ -798,28 +866,34 @@ el.resetProsodyBtn.addEventListener("click", () => {
 // ---------- SRT Loading & Parsing ----------
 
 function applyParsedScript(data) {
-  state.filename = data.filename || "telugu_script.srt";
+  state.filename = data.filename || "subtitles.srt";
   state.cues = data.cues || [];
+  // Auto-switch UI Language & Voice Profile when script language is detected
+  const detectedLoc = data.detected_locale || detectLocaleFromContent(state.cues.slice(0, 15).map((c) => c.text).join(" "));
+  if (detectedLoc && detectedLoc !== state.locale && getLocaleVoices(detectedLoc).length) {
+    el.languageSelect.value = detectedLoc;
+    applyLocale(detectedLoc);
+  }
   el.loadedFileTitle.textContent = state.filename;
-  el.loadedFileSub.textContent = `${data.summary.cue_count} cues · ${data.summary.total_words} words · ${data.summary.total_chars.toLocaleString()} chars`;
+  el.loadedFileSub.textContent = `${data.summary.cue_count} cues · ${data.summary.total_words} words · ${data.summary.total_chars.toLocaleString()} chars · ${getLanguageName(state.locale)} (${state.locale})`;
   el.kpiCues.textContent = data.summary.cue_count;
   el.kpiDuration.textContent = data.summary.duration_precise || data.summary.duration_formatted;
   el.generateBtn.disabled = state.cues.length === 0;
   el.exportSrtBtn.disabled = state.cues.length === 0;
   el.removeSrtBtn.classList.toggle("hidden", state.cues.length === 0);
   renderCues();
-  toast(`Loaded ${state.cues.length} cues from ${state.filename}`);
+  toast(`Loaded ${state.cues.length} ${getLanguageName(state.locale)} cues from ${state.filename}`);
 }
 
 el.removeSrtBtn.addEventListener("click", () => {
-  state.filename = "telugu_audio.srt";
+  state.filename = "swarasrt_audio.srt";
   state.cues = [];
   state.activeCueIdx = null;
   state.searchQuery = "";
   el.cueSearchInput.value = "";
-  el.loadedFileTitle.innerHTML = "Drop your Telugu <code>.srt</code> file here";
+  el.loadedFileTitle.innerHTML = "Drop your <code>.srt</code> file here (auto-detects all 10 Indian languages)";
   el.loadedFileSub.textContent =
-    "Supports UTF-8 & UTF-16 SRT · Instant parsing · Mixed Telugu + English preserved";
+    "Supports UTF-8 & UTF-16 SRT · Mixed Indic/Urdu + English preserved · Auto language detect";
   el.kpiCues.textContent = "0";
   el.kpiDuration.textContent = "00:00";
   el.generateBtn.disabled = true;
@@ -1089,7 +1163,7 @@ function renderCues() {
       <div class="empty-state">
         <div class="empty-icon">♪</div>
         <div class="empty-title">No SRT loaded yet</div>
-        <p>Click <strong>Load Demo SRT</strong> to load the attached Telugu Linux SRT, or drop a file above.</p>
+        <p>Click <strong>Load Demo SRT</strong> to load the sample SRT, or drop any Indian language or English SRT above.</p>
       </div>`;
     return;
   }
@@ -1123,6 +1197,7 @@ function renderCues() {
 
     const ta = document.createElement("textarea");
     ta.className = "cue-text";
+    ta.setAttribute("dir", "auto");
     ta.value = cue.text;
     ta.rows = 2;
     ta.addEventListener("input", () => {
@@ -1198,11 +1273,12 @@ el.addCueBtn.addEventListener("click", () => {
   const last = state.cues[state.cues.length - 1];
   const nextIdx = last ? last.index + 1 : 1;
   const start = last ? last.end_ms + 300 : 0;
+  const prof = getLanguageSyncProfile(state.locale);
   state.cues.push({
     index: nextIdx,
     start_ms: start,
     end_ms: start + 4000,
-    text: "కొత్త తెలుగు వాక్యం ఇక్కడ టైప్ చేయండి.",
+    text: prof.default_cue_text || "Enter a new subtitle sentence here.",
     voice: null,
   });
   el.kpiCues.textContent = state.cues.length;
@@ -1406,7 +1482,7 @@ function subscribeJobEvents(jobId) {
       data.status === "merging"
         ? "Aligning audio timeline to exact duration…"
         : data.status === "muxing"
-        ? "Muxing synced Telugu voice into MP4 video…"
+        ? `Muxing synced ${getLanguageName(state.locale)} voice into MP4 video…`
         : `Synthesized ${data.completed_chunks} / ${data.total_chunks} chunks`;
     el.kpiElapsed.textContent = fmtMs(data.elapsed_ms);
     if (data.first_audio_ms) el.kpiTtfa.textContent = fmtMs(data.first_audio_ms);
@@ -1886,6 +1962,7 @@ function renderBatchRows(progressMap = null) {
   for (const lang of state.languages) {
     const loc = lang.locale;
     const locVoices = getLocaleVoices(loc);
+    const prof = getLanguageSyncProfile(loc);
     if (!state.batchItems[loc]) {
       state.batchItems[loc] = {
         locale: loc,
@@ -1893,6 +1970,9 @@ function renderBatchRows(progressMap = null) {
         dualVoice: false,
         fileName: "",
         srtContent: "",
+        mode: "timeline",
+        ratePercent: prof.base_rate_percent || 0,
+        maxTempo: prof.default_max_tempo || 1.25,
       };
     }
     const item = state.batchItems[loc];
@@ -1959,6 +2039,63 @@ function renderBatchRows(progressMap = null) {
 
     controls.append(fileInput, uploadBtn, vSel, dualLbl);
 
+    // Per-language independent sync controls (tuning Gujarati NEVER affects Telugu or English!)
+    const syncRow = document.createElement("div");
+    syncRow.className = "batch-sync-row";
+
+    const modeSel = document.createElement("select");
+    modeSel.className = "batch-sync-sel";
+    modeSel.title = `Sync mode for ${lang.name}`;
+    for (const [val, lbl] of [["timeline", "SRT Sync"], ["continuous", "Flow"]]) {
+      const o = document.createElement("option");
+      o.value = val;
+      o.textContent = lbl;
+      modeSel.appendChild(o);
+    }
+    modeSel.value = item.mode || "timeline";
+    modeSel.addEventListener("change", () => { item.mode = modeSel.value; });
+
+    const rateLbl = document.createElement("label");
+    rateLbl.className = "batch-rate-lbl";
+    rateLbl.appendChild(document.createTextNode("Rate%"));
+    const rateIn = document.createElement("input");
+    rateIn.type = "number";
+    rateIn.className = "batch-rate-input";
+    rateIn.min = "-35";
+    rateIn.max = "45";
+    rateIn.step = "1";
+    rateIn.value = String(item.ratePercent ?? 0);
+    rateIn.title = `Speaking rate override for ${lang.name}`;
+    rateIn.addEventListener("change", () => {
+      const v = Math.max(-35, Math.min(45, Number(rateIn.value) || 0));
+      item.ratePercent = v;
+      rateIn.value = String(v);
+    });
+    rateLbl.appendChild(rateIn);
+
+    const capLbl = document.createElement("label");
+    capLbl.className = "batch-rate-lbl";
+    capLbl.appendChild(document.createTextNode("Cap×"));
+    const capIn = document.createElement("input");
+    capIn.type = "number";
+    capIn.className = "batch-rate-input";
+    capIn.min = "1.05";
+    capIn.max = "2.0";
+    capIn.step = "0.02";
+    capIn.value = String(Number(item.maxTempo ?? prof.default_max_tempo ?? 1.25).toFixed(2));
+    capIn.title = `Max tempo cap for ${lang.name} (independent per language)`;
+    capIn.addEventListener("change", () => {
+      const v = Math.max(1.05, Math.min(2.0, Number(capIn.value) || prof.default_max_tempo || 1.25));
+      item.maxTempo = v;
+      capIn.value = v.toFixed(2);
+    });
+    capLbl.appendChild(capIn);
+
+    const profTag = document.createElement("span");
+    profTag.className = "batch-profile-tag";
+    profTag.textContent = `${prof.natural_cps ? `${prof.natural_cps} c/s` : ""}`;
+    syncRow.append(modeSel, rateLbl, capLbl, profTag);
+
     if (item.srtContent) {
       const clrBtn = document.createElement("button");
       clrBtn.type = "button";
@@ -1973,7 +2110,7 @@ function renderBatchRows(progressMap = null) {
       controls.appendChild(clrBtn);
     }
 
-    row.append(top, controls);
+    row.append(top, controls, syncRow);
 
     if (prog) {
       const track = document.createElement("div");
@@ -1987,9 +2124,14 @@ function renderBatchRows(progressMap = null) {
       stRow.className = "batch-row-status";
       const stTxt = document.createElement("span");
       stTxt.className = "mono";
+      const sr = prog.sync_report;
+      const syncMeta =
+        prog.status === "done" && sr
+          ? ` · ${sr.mode === "timeline" ? "Sync" : "Flow"} max ${sr.max_tempo_used}× / avg ${sr.avg_tempo_used}×${sr.silence_trimmed_ms > 500 ? ` · -${(sr.silence_trimmed_ms / 1000).toFixed(1)}s sil` : ""}${sr.cues_overflow ? ` · ${sr.cues_overflow} ovf` : ""}`
+          : "";
       stTxt.textContent =
         prog.status === "done"
-          ? `DONE · ${prog.completed_chunks}/${prog.total_chunks} · ${fmtMs(prog.elapsed_ms)}`
+          ? `DONE · ${prog.completed_chunks}/${prog.total_chunks} · ${fmtMs(prog.elapsed_ms)}${syncMeta}`
           : prog.status === "error"
           ? `ERROR: ${prog.error || "failed"}`
           : `${prog.status.toUpperCase()} · ${prog.completed_chunks}/${prog.total_chunks} (${prog.progress_pct}%)`;
@@ -2029,22 +2171,33 @@ function renderBatchRows(progressMap = null) {
 }
 
 async function handleBulkSrtFiles(files) {
-  let matched = 0;
+  let matchedByName = 0;
+  let matchedByScript = 0;
   let unmatched = [];
   for (const f of files) {
-    const loc = guessLocaleFromFilename(f.name);
+    const content = await f.text();
+    let loc = guessLocaleFromFilename(f.name);
+    if (loc) {
+      matchedByName += 1;
+    } else {
+      loc = detectLocaleFromContent(content);
+      if (loc) matchedByScript += 1;
+    }
     if (loc && state.batchItems[loc]) {
       state.batchItems[loc].fileName = f.name;
-      state.batchItems[loc].srtContent = await f.text();
-      matched += 1;
+      state.batchItems[loc].srtContent = content;
     } else {
       unmatched.push(f.name);
     }
   }
   renderBatchRows();
-  if (matched) toast(`Auto-matched ${matched} language SRT file(s)!`);
+  const total = matchedByName + matchedByScript;
+  if (total) {
+    const extra = matchedByScript ? ` (${matchedByScript} auto-detected by script)` : "";
+    toast(`Loaded ${total} language SRT file(s)${extra}!`);
+  }
   if (unmatched.length) {
-    toast(`Couldn't auto-detect language for: ${unmatched.join(", ")}. Upload in its row.`, 4500);
+    toast(`Couldn't detect language for: ${unmatched.join(", ")}. Upload in its row.`, 4500);
   }
 }
 
@@ -2124,8 +2277,13 @@ async function runBatchJob(forceMuxVideos = false) {
         voice: it.voice,
         dual_voice: Boolean(it.dualVoice),
         srt_content: it.srtContent,
+        // Each language carries its OWN independent mode / rate% / max_tempo cap!
+        // When generating dubbed videos with 1 shared video, always default to SRT Time-Synced ("timeline").
+        mode: forceMuxVideos ? (it.mode || "timeline") : (it.mode || state.mode),
+        rate_percent: Number(it.ratePercent ?? el.rateSlider.value),
+        max_tempo: Number(it.maxTempo ?? getLanguageSyncProfile(it.locale).default_max_tempo ?? 1.25),
       })),
-      mode: state.mode,
+      mode: forceMuxVideos ? "timeline" : state.mode,
       rate_percent: Number(el.rateSlider.value),
       pitch_hz: Number(el.pitchSlider.value),
       volume_percent: Number(el.volumeSlider.value),
@@ -2133,7 +2291,7 @@ async function runBatchJob(forceMuxVideos = false) {
       normalize_zwnj: el.normalizeZwnjToggle.checked,
       auto_fit_tempo: el.autoFitToggle.checked,
       strict_slot: el.strictSlotToggle.checked,
-      max_tempo: Number(el.maxTempoSlider.value),
+      max_tempo: null,
       video_id: state.videoAsset?.video_id || null,
       scale_srt_to_target: el.scaleSrtToggle.checked || forceMuxVideos,
       mux_video: muxVideos,
@@ -2293,6 +2451,10 @@ el.transFileInput.addEventListener("change", async (e) => {
   state.transSrtContent = await f.text();
   el.transFileName.textContent = f.name;
   el.transFileName.classList.add("has-file");
+  const detTrans = detectLocaleFromContent(state.transSrtContent);
+  if (detTrans && el.transSourceSelect) {
+    el.transSourceSelect.value = detTrans;
+  }
   updateTranslateBtn();
   e.target.value = "";
 });
@@ -2407,12 +2569,16 @@ el.transSendBatchBtn.addEventListener("click", () => {
   for (const it of state.lastTranslatedItems) {
     if (!state.batchItems[it.locale]) {
       const lv = getLocaleVoices(it.locale);
+      const pr = getLanguageSyncProfile(it.locale);
       state.batchItems[it.locale] = {
         locale: it.locale,
         voice: lv[0]?.id || "",
         dualVoice: false,
         fileName: "",
         srtContent: "",
+        mode: "timeline",
+        ratePercent: pr.base_rate_percent || 0,
+        maxTempo: pr.default_max_tempo || 1.25,
       };
     }
     state.batchItems[it.locale].fileName = it.filename;

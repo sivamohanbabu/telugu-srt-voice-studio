@@ -72,7 +72,7 @@ def clean_subtitle_text(
     strip_tags: bool = True,
     normalize_zwnj: bool = True,
 ) -> str:
-    """Clean subtitle text while preserving Telugu script and English technical terms."""
+    """Clean subtitle text while preserving all Indic/Urdu scripts and English technical terms."""
     if not text:
         return ""
 
@@ -375,4 +375,52 @@ def scale_cues_to_duration(
                 c.start_ms = c.end_ms
 
     return scaled
+
+
+_SCRIPT_RANGES = [
+    ("te-IN", 0x0C00, 0x0C7F),  # Telugu
+    ("gu-IN", 0x0A80, 0x0AFF),  # Gujarati
+    ("kn-IN", 0x0C80, 0x0CFF),  # Kannada
+    ("ta-IN", 0x0B80, 0x0BFF),  # Tamil
+    ("ml-IN", 0x0D00, 0x0D7F),  # Malayalam
+    ("bn-IN", 0x0980, 0x09FF),  # Bengali
+    ("ur-IN", 0x0600, 0x06FF),  # Arabic/Urdu
+]
+
+_MARATHI_MARKERS = re.compile(
+    r"(आहे|आहेत|नाही|तुम्ही|आम्ही|आणि|किंवा|झाले|मध्ये|करायचे|तुमची|तुमच्या|माहिती|यामुळे|कसे)"
+)
+
+
+def detect_locale_from_text(text: str) -> str:
+    """Detect Indian locale (one of the 10 supported *-IN codes) from Unicode script distribution."""
+    if not text:
+        return "en-IN"
+    counts = {loc: 0 for loc, _, _ in _SCRIPT_RANGES}
+    devanagari = 0
+    latin = 0
+    for ch in text:
+        cp = ord(ch)
+        if 0x0900 <= cp <= 0x097F:
+            devanagari += 1
+        elif (0x0041 <= cp <= 0x005A) or (0x0061 <= cp <= 0x007A):
+            latin += 1
+        else:
+            for loc, lo, hi in _SCRIPT_RANGES:
+                if lo <= cp <= hi:
+                    counts[loc] += 1
+                    break
+
+    best_loc = max(counts, key=counts.get)
+    best_count = counts[best_loc]
+    if best_count >= devanagari and best_count >= 5:
+        return best_loc
+    if devanagari >= 5:
+        return "mr-IN" if _MARATHI_MARKERS.search(text) else "hi-IN"
+    if best_count > 0 and best_count >= latin * 0.2:
+        return best_loc
+    if devanagari > 0 and devanagari >= latin * 0.2:
+        return "mr-IN" if _MARATHI_MARKERS.search(text) else "hi-IN"
+    return "en-IN"
+
 

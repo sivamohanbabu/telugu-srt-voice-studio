@@ -1721,6 +1721,50 @@ input[type="range"]::-moz-range-thumb {
   white-space: nowrap;
 }
 
+.batch-sync-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding-top: 2px;
+}
+
+.batch-sync-sel,
+.batch-rate-input {
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  font-family: "JetBrains Mono", monospace;
+  font-size: 0.68rem;
+  padding: 2px 5px;
+}
+
+.batch-sync-sel {
+  min-width: 72px;
+}
+
+.batch-rate-lbl {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 0.66rem;
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+
+.batch-rate-input {
+  width: 52px;
+  text-align: center;
+}
+
+.batch-profile-tag {
+  font-family: "JetBrains Mono", monospace;
+  font-size: 0.64rem;
+  color: var(--text-dim);
+  margin-left: auto;
+}
+
 .batch-progress-track {
   height: 4px;
   background: var(--border);

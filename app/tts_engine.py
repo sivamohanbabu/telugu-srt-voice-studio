@@ -80,6 +80,156 @@ INDIAN_LANGUAGES: List[dict] = [
 
 LANGUAGE_MAP: Dict[str, dict] = {lang["locale"]: lang for lang in INDIAN_LANGUAGES}
 
+# Independent per-language sync & pacing profiles calibrated from live edge-tts benchmarks.
+# Modifying one locale (e.g. Gujarati dead-air compaction) NEVER affects Telugu or English!
+LANGUAGE_SYNC_PROFILES: Dict[str, dict] = {
+    "te-IN": {
+        "base_rate_percent": 0,
+        "default_max_tempo": 1.22,
+        "min_tempo": 0.90,
+        "trim_threshold": 220,
+        "trim_pad_ms": 25,
+        "compact_internal_ms": 0,        # Preserve natural Telugu pauses untouched!
+        "continuous_trim_edges": False,  # Do NOT aggressively strip Telugu continuous flow
+        "split_gap_ms": 1000,
+        "min_gap_ms": 40,
+        "direction": "ltr",
+        "natural_cps": 12.1,
+        "default_cue_text": "కొత్త తెలుగు వాక్యం ఇక్కడ టైప్ చేయండి.",
+    },
+    "en-IN": {
+        "base_rate_percent": 0,
+        "default_max_tempo": 1.18,
+        "min_tempo": 0.92,
+        "trim_threshold": 200,
+        "trim_pad_ms": 22,
+        "compact_internal_ms": 420,      # Only trim long artificial internal pauses > 420ms
+        "continuous_trim_edges": True,   # Removes ~25s/min of edge-tts dead air -> stays ~1.00x!
+        "split_gap_ms": 950,
+        "min_gap_ms": 40,
+        "direction": "ltr",
+        "natural_cps": 13.4,
+        "default_cue_text": "Type a new English subtitle sentence here.",
+    },
+    "gu-IN": {
+        "base_rate_percent": 0,
+        "default_max_tempo": 1.36,
+        "min_tempo": 0.90,
+        "trim_threshold": 240,
+        "trim_pad_ms": 18,
+        "compact_internal_ms": 300,      # Reclaim Gujarati's huge dead-air pauses without speeding words
+        "continuous_trim_edges": True,   # Removes ~47s/97s of edge-tts silence in continuous mode
+        "split_gap_ms": 1100,
+        "min_gap_ms": 45,
+        "direction": "ltr",
+        "natural_cps": 11.2,
+        "default_cue_text": "અહીં નવું ગુજરાતી વાક્ય લખો.",
+    },
+    "hi-IN": {
+        "base_rate_percent": 0,
+        "default_max_tempo": 1.28,
+        "min_tempo": 0.90,
+        "trim_threshold": 220,
+        "trim_pad_ms": 22,
+        "compact_internal_ms": 360,
+        "continuous_trim_edges": True,
+        "split_gap_ms": 1000,
+        "min_gap_ms": 40,
+        "direction": "ltr",
+        "natural_cps": 11.4,
+        "default_cue_text": "यहाँ नया हिन्दी वाक्य लिखें।",
+    },
+    "ta-IN": {
+        "base_rate_percent": 0,
+        "default_max_tempo": 1.26,
+        "min_tempo": 0.90,
+        "trim_threshold": 220,
+        "trim_pad_ms": 25,
+        "compact_internal_ms": 0,
+        "continuous_trim_edges": False,
+        "split_gap_ms": 1000,
+        "min_gap_ms": 40,
+        "direction": "ltr",
+        "natural_cps": 11.6,
+        "default_cue_text": "இங்கே புதிய தமிழ் வாக்கியத்தை எழுதவும்.",
+    },
+    "kn-IN": {
+        "base_rate_percent": 0,
+        "default_max_tempo": 1.24,
+        "min_tempo": 0.90,
+        "trim_threshold": 220,
+        "trim_pad_ms": 22,
+        "compact_internal_ms": 380,
+        "continuous_trim_edges": True,
+        "split_gap_ms": 1000,
+        "min_gap_ms": 40,
+        "direction": "ltr",
+        "natural_cps": 13.2,
+        "default_cue_text": "ಇಲ್ಲಿ ಹೊಸ ಕನ್ನಡ ವಾಕ್ಯವನ್ನು ಬರೆಯಿರಿ.",
+    },
+    "ml-IN": {
+        "base_rate_percent": 0,
+        "default_max_tempo": 1.20,
+        "min_tempo": 0.92,
+        "trim_threshold": 220,
+        "trim_pad_ms": 22,
+        "compact_internal_ms": 420,
+        "continuous_trim_edges": True,
+        "split_gap_ms": 950,
+        "min_gap_ms": 40,
+        "direction": "ltr",
+        "natural_cps": 13.7,
+        "default_cue_text": "ഇവിടെ പുതിയ മലയാളം വാക്യം ടൈപ്പ് ചെയ്യുക.",
+    },
+    "bn-IN": {
+        "base_rate_percent": 0,
+        "default_max_tempo": 1.22,
+        "min_tempo": 0.90,
+        "trim_threshold": 220,
+        "trim_pad_ms": 22,
+        "compact_internal_ms": 400,
+        "continuous_trim_edges": True,
+        "split_gap_ms": 1000,
+        "min_gap_ms": 40,
+        "direction": "ltr",
+        "natural_cps": 13.1,
+        "default_cue_text": "এখানে নতুন বাংলা বাক্য লিখুন।",
+    },
+    "mr-IN": {
+        "base_rate_percent": 0,
+        "default_max_tempo": 1.26,
+        "min_tempo": 0.90,
+        "trim_threshold": 220,
+        "trim_pad_ms": 22,
+        "compact_internal_ms": 380,
+        "continuous_trim_edges": True,
+        "split_gap_ms": 1000,
+        "min_gap_ms": 40,
+        "direction": "ltr",
+        "natural_cps": 11.6,
+        "default_cue_text": "येथे नवीन मराठी वाक्य लिहा.",
+    },
+    "ur-IN": {
+        "base_rate_percent": 0,
+        "default_max_tempo": 1.24,
+        "min_tempo": 0.90,
+        "trim_threshold": 220,
+        "trim_pad_ms": 22,
+        "compact_internal_ms": 380,
+        "continuous_trim_edges": True,
+        "split_gap_ms": 1000,
+        "min_gap_ms": 40,
+        "direction": "rtl",
+        "natural_cps": 12.2,
+        "default_cue_text": "یہاں نیا اردو جملہ لکھیں۔",
+    },
+}
+
+
+def get_language_sync_profile(locale: str) -> dict:
+    """Return an independent copy of the calibrated sync profile for a locale."""
+    return dict(LANGUAGE_SYNC_PROFILES.get(locale) or LANGUAGE_SYNC_PROFILES["te-IN"])
+
 # All 21 verified Indian neural voices from edge-tts
 INDIAN_VOICES: List[dict] = [
     # Telugu

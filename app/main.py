@@ -1,4 +1,4 @@
-"""FastAPI server for SwaraSRT — Low-Latency Telugu SRT & Video Sync Voice Studio."""
+"""FastAPI server for SwaraSRT — Low-Latency Multilingual Indian SRT & Video Sync Voice Studio."""
 
 from __future__ import annotations
 
@@ -32,6 +32,7 @@ from .srt_parser import (
     TextChunk,
     build_continuous_chunks,
     clean_subtitle_text,
+    detect_locale_from_text,
     format_duration_precise,
     parse_duration_string,
     parse_srt_summary,
@@ -57,6 +58,7 @@ from .tts_engine import (
     TTSEngine,
     VOICE_IDS,
     get_dual_voice_pair,
+    get_language_sync_profile,
     get_voice_meta,
 )
 
@@ -77,9 +79,9 @@ ALLOWED_AUDIO_EXTS = {".mp3", ".wav", ".m4a", ".aac", ".ogg", ".flac", ".opus"}
 EMBEDDED_VIDEOS: Dict[str, tuple[Path, str]] = {}
 
 app = FastAPI(
-    title="SwaraSRT — Telugu SRT to Voice Studio",
-    description="Ultra-low-latency, concurrent Telugu SRT-to-Speech generator with exact video/SRT duration sync.",
-    version="1.1.0",
+    title="SwaraSRT — Multilingual Indian SRT to Voice Studio",
+    description="Ultra-low-latency, concurrent 10-language Indian SRT-to-Speech studio with per-language calibrated video/SRT sync.",
+    version="3.4.0",
 )
 
 app.add_middleware(
@@ -256,6 +258,8 @@ class BatchItemState:
         self.output_files: Dict[str, Path] = {}
         self.muxed_videos: Dict[str, Path] = {}
         self.synced_srt_path: Optional[Path] = None
+        self.sync_summary: Optional[dict] = None
+        self.mode: str = "timeline"
         self.error: Optional[str] = None
 
     def snapshot(self) -> dict:
@@ -283,6 +287,8 @@ class BatchItemState:
             "output_voices": list(self.output_files.keys()),
             "muxed_voices": list(self.muxed_videos.keys()),
             "has_synced_srt": bool(self.synced_srt_path and self.synced_srt_path.exists()),
+            "mode": self.mode,
+            "sync_report": self.sync_summary,
             "error": self.error,
         }
 
@@ -374,7 +380,7 @@ class ScaleSrtRequest(BaseModel):
 
 
 class SynthesizeRequest(BaseModel):
-    title: str = "telugu_audio"
+    title: str = "swarasrt_audio"
     cues: List[CuePayload]
     voice: str = "te-IN-ShrutiNeural"
     mode: Literal["continuous", "timeline"] = "continuous"
@@ -388,7 +394,7 @@ class SynthesizeRequest(BaseModel):
     auto_fit_tempo: bool = True
     strict_slot: bool = False
     fit_short_cues: bool = False
-    max_tempo: float = Field(default=1.32, ge=1.05, le=2.5)
+    max_tempo: Optional[float] = Field(default=None, ge=1.05, le=2.5)
     video_id: Optional[str] = None
     target_duration_ms: Optional[int] = Field(default=None, ge=500)
     scale_srt_to_target: bool = False
@@ -402,6 +408,9 @@ class BatchItemRequest(BaseModel):
     voice: str
     dual_voice: bool = False
     srt_content: str
+    mode: Optional[Literal["continuous", "timeline"]] = None
+    rate_percent: Optional[int] = Field(default=None, ge=-50, le=80)
+    max_tempo: Optional[float] = Field(default=None, ge=1.05, le=2.5)
 
 
 class BatchSynthesizeRequest(BaseModel):
@@ -415,7 +424,7 @@ class BatchSynthesizeRequest(BaseModel):
     normalize_zwnj: bool = True
     auto_fit_tempo: bool = True
     strict_slot: bool = False
-    max_tempo: float = Field(default=1.32, ge=1.05, le=2.5)
+    max_tempo: Optional[float] = Field(default=None, ge=1.05, le=2.5)
     video_id: Optional[str] = None
     scale_srt_to_target: bool = False
     mux_video: bool = False
@@ -478,7 +487,7 @@ class ExportSrtRequest(BaseModel):
 def _safe_filename(name: str) -> str:
     stem = Path(name).stem
     keep = "".join(ch if (ch.isalnum() or ch in ("-", "_")) else "_" for ch in stem)
-    keep = keep.strip("_") or "telugu_audio"
+    keep = keep.strip("_") or "swarasrt_audio"
     return keep[:64]
 
 
@@ -524,9 +533,13 @@ async def list_voices(locale: Optional[str] = Query(default=None)) -> dict:
         if locale
         else INDIAN_VOICES
     )
+    langs_with_profiles = [
+        {**lang, "sync_profile": get_language_sync_profile(lang["locale"])}
+        for lang in INDIAN_LANGUAGES
+    ]
     return {
         "default_locale": "te-IN",
-        "languages": INDIAN_LANGUAGES,
+        "languages": langs_with_profiles,
         "voices": voices,
     }
 
@@ -756,8 +769,10 @@ async def api_parse_srt(
     if not cues:
         raise HTTPException(status_code=400, detail="No valid subtitle cues found in the SRT file.")
     summary["duration_precise"] = format_duration_precise(summary["duration_ms"])
+    sample_txt = " ".join(c.text for c in cues[:20])
     return {
         "filename": file.filename or "uploaded.srt",
+        "detected_locale": detect_locale_from_text(sample_txt),
         "summary": summary,
         "cues": [c.to_dict() for c in cues],
     }
@@ -773,7 +788,7 @@ async def api_parse_text(req: ParseTextRequest) -> dict:
             if ln.strip()
         ]
         if not lines:
-            raise HTTPException(status_code=400, detail="Please enter valid SRT or Telugu text.")
+            raise HTTPException(status_code=400, detail="Please enter valid SRT or subtitle script text.")
         cursor = 0
         cues = []
         for idx, line in enumerate(lines, start=1):
@@ -783,8 +798,10 @@ async def api_parse_text(req: ParseTextRequest) -> dict:
         summary = summarize_cues(cues)
 
     summary["duration_precise"] = format_duration_precise(summary["duration_ms"])
+    sample_txt = " ".join(c.text for c in cues[:20])
     return {
         "filename": "pasted_script.srt",
+        "detected_locale": detect_locale_from_text(sample_txt),
         "summary": summary,
         "cues": [c.to_dict() for c in cues],
     }
@@ -815,7 +832,7 @@ async def api_export_srt(req: ExportSrtRequest) -> Response:
     return Response(
         content=srt_text.encode("utf-8"),
         media_type="text/plain; charset=utf-8",
-        headers={"Content-Disposition": 'attachment; filename="cleaned_telugu.srt"'},
+        headers={"Content-Disposition": 'attachment; filename="cleaned_subtitles.srt"'},
     )
 
 
@@ -976,6 +993,10 @@ async def create_job(req: SynthesizeRequest) -> dict:
                 job.publish("progress", job.snapshot())
 
                 vmeta = get_voice_meta(vid)
+                v_locale = vmeta["locale"]
+                sync_prof = get_language_sync_profile(v_locale)
+                eff_max_tempo = float(req.max_tempo) if req.max_tempo is not None else float(sync_prof["default_max_tempo"])
+                eff_min_tempo = float(sync_prof.get("min_tempo", 0.90))
                 voice_tag = f"{vmeta['gender'].lower()}_{vmeta['name'].replace(' ', '_')}"
                 out_path = OUTPUT_DIR / f"{job_id}_{safe_title}_{voice_tag}.mp3"
 
@@ -997,8 +1018,10 @@ async def create_job(req: SynthesizeRequest) -> dict:
                         auto_fit_tempo=req.auto_fit_tempo,
                         fit_short_cues=req.fit_short_cues,
                         strict_slot=req.strict_slot,
-                        max_tempo=req.max_tempo,
+                        max_tempo=eff_max_tempo,
+                        min_tempo=eff_min_tempo,
                         target_duration_ms=locked_target_ms,
+                        sync_profile=sync_prof,
                     )
                 else:
                     if locked_target_ms:
@@ -1012,7 +1035,9 @@ async def create_job(req: SynthesizeRequest) -> dict:
                             raw_out,
                             out_path,
                             locked_target_ms,
-                            max_tempo=req.max_tempo,
+                            max_tempo=eff_max_tempo,
+                            min_tempo=eff_min_tempo,
+                            sync_profile=sync_prof,
                         )
                         raw_out.unlink(missing_ok=True)
                     else:
@@ -1028,10 +1053,15 @@ async def create_job(req: SynthesizeRequest) -> dict:
                             "output_duration_ms": exact_ms,
                             "drift_ms": exact_ms - srt_end,
                             "global_tempo": 1.0,
+                            "max_tempo_used": 1.0,
+                            "avg_tempo_used": 1.0,
+                            "silence_trimmed_ms": 0,
                             "cues_fitted": 0,
                             "cues_overflow": 0,
                             "synced_cues": [],
                         }
+                report["locale"] = v_locale
+                report["mode"] = req.mode
 
                 job.output_files[vid] = out_path
                 job.sync_reports[vid] = report
@@ -1275,7 +1305,7 @@ async def create_batch_job(req: BatchSynthesizeRequest) -> dict:
     locked_target_ms = (video_asset.info.get("duration_ms") or None) if video_asset else None
     lang_lookup = {l["locale"]: l["name"] for l in INDIAN_LANGUAGES}
 
-    prepared: List[tuple[BatchItemState, List[Cue], Dict[str, List[TextChunk]]]] = []
+    prepared: List[tuple[BatchItemState, List[Cue], Dict[str, List[TextChunk]], dict]] = []
     for raw_item in req.items:
         cues, _ = parse_srt_summary(raw_item.srt_content, normalize_zwnj=req.normalize_zwnj)
         if not cues:
@@ -1287,18 +1317,29 @@ async def create_batch_job(req: BatchSynthesizeRequest) -> dict:
             cues = scale_cues_to_duration(cues, locked_target_ms, preserve_lead_in=True)
 
         primary_voice = raw_item.voice if raw_item.voice in VOICE_IDS else INDIAN_VOICES[0]["id"]
+        vmeta = get_voice_meta(primary_voice)
+        # Prefer explicit valid locale, else auto-detect from script text if mismatched
+        locale = raw_item.locale if raw_item.locale in lang_lookup else vmeta["locale"]
+        sync_prof = get_language_sync_profile(locale)
+
+        item_mode = raw_item.mode or req.mode
+        item_rate = raw_item.rate_percent if raw_item.rate_percent is not None else req.rate_percent
+        item_max_tempo = (
+            float(raw_item.max_tempo)
+            if raw_item.max_tempo is not None
+            else (float(req.max_tempo) if req.max_tempo is not None else float(sync_prof["default_max_tempo"]))
+        )
+
         target_voices = get_dual_voice_pair(primary_voice) if raw_item.dual_voice else [primary_voice]
         plans: Dict[str, List[TextChunk]] = {}
         total_chunks = 0
         for vid in target_voices:
             plan_cues = [Cue(c.index, c.start_ms, c.end_ms, c.text, vid) for c in cues]
-            chs = _make_chunks(plan_cues, vid, req.mode, req.max_chars_per_chunk)
+            chs = _make_chunks(plan_cues, vid, item_mode, req.max_chars_per_chunk)
             plans[vid] = chs
             total_chunks += len(chs)
 
         item_id = uuid.uuid4().hex[:10]
-        vmeta = get_voice_meta(primary_voice)
-        locale = raw_item.locale if raw_item.locale in lang_lookup else vmeta["locale"]
         item_dur_ms = max((c.end_ms for c in cues), default=0)
         st = BatchItemState(
             item_id=item_id,
@@ -1310,7 +1351,15 @@ async def create_batch_job(req: BatchSynthesizeRequest) -> dict:
             cue_count=len(cues),
             duration_ms=item_dur_ms,
         )
-        prepared.append((st, cues, plans))
+        st.mode = item_mode
+        item_cfg = {
+            "mode": item_mode,
+            "rate_percent": int(item_rate),
+            "max_tempo": item_max_tempo,
+            "min_tempo": float(sync_prof.get("min_tempo", 0.90)),
+            "sync_profile": sync_prof,
+        }
+        prepared.append((st, cues, plans, item_cfg))
 
     batch_id = uuid.uuid4().hex[:12]
     batch = BatchJobState(batch_id=batch_id, items=[p[0] for p in prepared])
@@ -1319,10 +1368,15 @@ async def create_batch_job(req: BatchSynthesizeRequest) -> dict:
     # ONE shared semaphore across ALL languages maximizes speed without hitting edge-tts throttles
     global_sem = asyncio.Semaphore(max(1, min(16, req.global_concurrency)))
 
-    async def run_item(st: BatchItemState, cues: List[Cue], plans: Dict[str, List[TextChunk]]) -> None:
+    async def run_item(st: BatchItemState, cues: List[Cue], plans: Dict[str, List[TextChunk]], item_cfg: dict) -> None:
         st.started_at = time.perf_counter()
         st.status = "running"
         batch.publish("progress", batch.snapshot())
+        item_mode = item_cfg["mode"]
+        item_rate = item_cfg["rate_percent"]
+        item_max_tempo = item_cfg["max_tempo"]
+        item_min_tempo = item_cfg["min_tempo"]
+        item_prof = item_cfg["sync_profile"]
         try:
             for vid, chunks in plans.items():
                 chunk_text_map = {ch.chunk_index: ch.text for ch in chunks}
@@ -1337,7 +1391,7 @@ async def create_batch_job(req: BatchSynthesizeRequest) -> dict:
                         path, hit, lat_ms, sz = await engine.synthesize_to_file(
                             ch.text,
                             vid,
-                            rate_percent=req.rate_percent,
+                            rate_percent=item_rate,
                             pitch_hz=req.pitch_hz,
                             volume_percent=req.volume_percent,
                         )
@@ -1366,7 +1420,7 @@ async def create_batch_job(req: BatchSynthesizeRequest) -> dict:
                 vtag = f"{st.locale}_{vmeta['gender'].lower()}_{vmeta['name'].replace(' ', '_')}"
                 out_path = OUTPUT_DIR / f"batch_{batch_id}_{st.item_id}_{vtag}.mp3"
 
-                if req.mode == "timeline":
+                if item_mode == "timeline":
                     segs = [
                         {
                             "index": chunk_idx_map.get(r["chunk_index"], r["chunk_index"] + 1),
@@ -1383,15 +1437,22 @@ async def create_batch_job(req: BatchSynthesizeRequest) -> dict:
                         out_path,
                         auto_fit_tempo=req.auto_fit_tempo,
                         strict_slot=req.strict_slot,
-                        max_tempo=req.max_tempo,
+                        max_tempo=item_max_tempo,
+                        min_tempo=item_min_tempo,
                         target_duration_ms=locked_target_ms,
+                        sync_profile=item_prof,
                     )
                 else:
                     if locked_target_ms:
                         raw_out = OUTPUT_DIR / f"batch_{batch_id}_{st.item_id}_{vtag}_raw.mp3"
                         await asyncio.to_thread(concat_mp3_fast, [r["path"] for r in results], raw_out)
                         _, report = await fit_mp3_to_duration(
-                            raw_out, out_path, locked_target_ms, max_tempo=req.max_tempo
+                            raw_out,
+                            out_path,
+                            locked_target_ms,
+                            max_tempo=item_max_tempo,
+                            min_tempo=item_min_tempo,
+                            sync_profile=item_prof,
                         )
                         raw_out.unlink(missing_ok=True)
                     else:
@@ -1400,8 +1461,19 @@ async def create_batch_job(req: BatchSynthesizeRequest) -> dict:
 
                 st.output_files[vid] = out_path
 
-                # Write matching synced SRT for first voice of each language
+                # Write matching synced SRT & capture compact per-language sync report
                 if vid == st.voice_ids[0]:
+                    if report:
+                        st.sync_summary = {
+                            "mode": item_mode,
+                            "rate_percent": item_rate,
+                            "max_tempo_cap": round(item_max_tempo, 2),
+                            "max_tempo_used": report.get("max_tempo_used", 1.0),
+                            "avg_tempo_used": report.get("avg_tempo_used", 1.0),
+                            "silence_trimmed_ms": report.get("silence_trimmed_ms", 0),
+                            "drift_ms": report.get("drift_ms", 0),
+                            "cues_overflow": report.get("cues_overflow", 0),
+                        }
                     srt_out = OUTPUT_DIR / f"batch_{batch_id}_{st.item_id}_{st.locale}_synced.srt"
                     if report.get("synced_cues"):
                         s_cues = [
@@ -1442,7 +1514,7 @@ async def create_batch_job(req: BatchSynthesizeRequest) -> dict:
     async def batch_runner() -> None:
         batch.status = "running"
         batch.publish("progress", batch.snapshot())
-        await asyncio.gather(*(run_item(st, cues, plans) for st, cues, plans in prepared))
+        await asyncio.gather(*(run_item(st, cues, plans, item_cfg) for st, cues, plans, item_cfg in prepared))
         batch.finished_ms = (time.perf_counter() - batch.started_at) * 1000.0
         any_ok = any(it.status == "done" for it in batch.items.values())
         batch.status = "done" if any_ok else "error"
