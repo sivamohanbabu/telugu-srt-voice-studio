@@ -8,6 +8,7 @@ A fast, interactive MVP web studio that converts **Telugu `.srt` subtitle files*
 
 ## Documentation & Stakeholder Sharing
 
+- **[Hardware & Model Costing Workbook (Excel `.xlsx`)](docs/SwaraSRT_Costing_and_Official_References.xlsx)** — 5-sheet formula-driven comparison across **Local Laptop**, **NVIDIA DGX Spark (128GB)**, **DGX H100**, and **DGX B200** (USD & INR) + 40 clickable official Microsoft/NVIDIA/API links.
 - **[Model Costing & Official References](docs/MODEL_COSTING_AND_REFERENCES.md)** — \$0 MVP stack vs. Azure AI Speech production pricing, Pexels/Pixabay/Openverse/Wikipedia/Google CSE limits, monthly cost estimator, and official vendor links.
 - **[Live Demo & Stakeholder Sharing Guide](docs/DEMO_GUIDE.md)** — ready-to-share announcement blurb, 5–10 min live demo script, verified benchmarks, and quick-start commands.
 - **[System Architecture & Diagrams](docs/ARCHITECTURE.md)** — end-to-end SVGs and Mermaid flowcharts.

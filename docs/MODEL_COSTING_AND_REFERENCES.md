@@ -101,6 +101,7 @@ Assumptions based on actual project sample files:
 
 ## 5. Official Repository & Container References
 
+- **Excel Costing Workbook (Laptop / DGX Spark / DGX H100 / B200):** [docs/SwaraSRT_Costing_and_Official_References.xlsx](./SwaraSRT_Costing_and_Official_References.xlsx)
 - **GitHub Source Code:** [sivamohanbabu/telugu-srt-voice-studio](https://github.com/sivamohanbabu/telugu-srt-voice-studio)
 - **Docker Hub Image:** [veludurthi/swarasrt](https://hub.docker.com/r/veludurthi/swarasrt)
 - **Architecture Diagrams:** [docs/ARCHITECTURE.md](./ARCHITECTURE.md)
