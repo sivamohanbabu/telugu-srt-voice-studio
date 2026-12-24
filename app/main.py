@@ -40,6 +40,16 @@ from .srt_parser import (
     summarize_cues,
 )
 from .translator import SRTTranslator
+from .video_generator import (
+    SceneSpec,
+    _extract_keywords,
+    _has_non_ascii,
+    build_scene_plan,
+    generate_video_from_scenes,
+    generate_video_thumbnail,
+    google_cse_configured,
+    search_photo_candidates,
+)
 from .tts_engine import (
     INDIAN_LANGUAGES,
     INDIAN_VOICES,
@@ -55,10 +65,12 @@ STATIC_DIR = BASE_DIR / "static"
 SAMPLES_DIR = BASE_DIR / "samples"
 CACHE_DIR = BASE_DIR / ".cache" / "tts"
 TRANS_CACHE_DIR = BASE_DIR / ".cache" / "translations"
+VGEN_CACHE_DIR = BASE_DIR / ".cache" / "video_scenes"
 OUTPUT_DIR = BASE_DIR / "outputs"
 UPLOAD_DIR = BASE_DIR / ".cache" / "videos"
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+VGEN_CACHE_DIR.mkdir(parents=True, exist_ok=True)
 
 ALLOWED_VIDEO_EXTS = {".mp4", ".mov", ".mkv", ".webm", ".m4v", ".avi"}
 ALLOWED_AUDIO_EXTS = {".mp3", ".wav", ".m4a", ".aac", ".ogg", ".flac", ".opus"}
@@ -80,6 +92,8 @@ app.add_middleware(
 engine = TTSEngine(cache_dir=CACHE_DIR)
 translator = SRTTranslator(cache_dir=TRANS_CACHE_DIR)
 TRANSLATIONS: Dict[str, dict] = {}
+VGEN_JOBS: Dict[str, dict] = {}
+CUSTOM_SCENE_IMAGES: Dict[str, Path] = {}
 
 
 # ---------- In-memory registries (MVP) ----------
@@ -214,15 +228,28 @@ class JobState:
 
 
 class BatchItemState:
-    def __init__(self, item_id: str, locale: str, lang_name: str, title: str, voice_ids: List[str], total_chunks: int) -> None:
+    def __init__(
+        self,
+        item_id: str,
+        locale: str,
+        lang_name: str,
+        title: str,
+        voice_ids: List[str],
+        total_chunks: int,
+        cue_count: int = 0,
+        duration_ms: int = 0,
+    ) -> None:
         self.item_id = item_id
         self.locale = locale
         self.lang_name = lang_name
         self.title = title
         self.voice_ids = voice_ids
         self.total_chunks = total_chunks
+        self.cue_count = cue_count
+        self.duration_ms = duration_ms
         self.completed_chunks = 0
         self.cache_hits = 0
+        self.total_bytes = 0
         self.status: Literal["queued", "running", "merging", "muxing", "done", "error"] = "queued"
         self.started_at: Optional[float] = None
         self.finished_ms: Optional[float] = None
@@ -245,10 +272,13 @@ class BatchItemState:
             "title": self.title,
             "voice_ids": self.voice_ids,
             "status": self.status,
+            "cue_count": self.cue_count,
+            "duration_ms": self.duration_ms,
             "total_chunks": self.total_chunks,
             "completed_chunks": self.completed_chunks,
             "progress_pct": pct,
             "cache_hits": self.cache_hits,
+            "total_bytes": self.total_bytes,
             "elapsed_ms": round(elapsed, 1),
             "output_voices": list(self.output_files.keys()),
             "muxed_voices": list(self.muxed_videos.keys()),
@@ -264,6 +294,7 @@ class BatchJobState:
         self.order: List[str] = [it.item_id for it in items]
         self.status: Literal["queued", "running", "done", "error"] = "queued"
         self.started_at = time.perf_counter()
+        self.first_audio_ms: Optional[float] = None
         self.finished_ms: Optional[float] = None
         self.subscribers: List[asyncio.Queue] = []
 
@@ -271,6 +302,10 @@ class BatchJobState:
         total_chunks = sum(it.total_chunks for it in self.items.values())
         done_chunks = sum(it.completed_chunks for it in self.items.values())
         cache_hits = sum(it.cache_hits for it in self.items.values())
+        total_bytes = sum(it.total_bytes for it in self.items.values())
+        total_cues = sum(it.cue_count for it in self.items.values())
+        max_duration_ms = max((it.duration_ms for it in self.items.values()), default=0)
+        hit_pct = round((cache_hits / done_chunks) * 100, 1) if done_chunks else 0.0
         pct = round((done_chunks / total_chunks) * 100, 1) if total_chunks else 0.0
         elapsed = (
             self.finished_ms
@@ -283,10 +318,16 @@ class BatchJobState:
             "total_items": len(self.order),
             "done_items": sum(1 for it in self.items.values() if it.status == "done"),
             "error_items": sum(1 for it in self.items.values() if it.status == "error"),
+            "total_cues": total_cues,
+            "duration_ms": max_duration_ms,
+            "duration_formatted": format_duration_precise(max_duration_ms),
             "total_chunks": total_chunks,
             "completed_chunks": done_chunks,
             "progress_pct": pct,
             "cache_hits": cache_hits,
+            "cache_hit_pct": hit_pct,
+            "total_bytes": total_bytes,
+            "first_audio_ms": round(self.first_audio_ms, 1) if self.first_audio_ms is not None else None,
             "elapsed_ms": round(elapsed, 1),
             "items": [self.items[iid].snapshot() for iid in self.order],
         }
@@ -397,6 +438,33 @@ class StreamCueRequest(BaseModel):
     pitch_hz: int = Field(default=0, ge=-40, le=40)
     volume_percent: int = Field(default=0, ge=-40, le=40)
     normalize_zwnj: bool = True
+
+
+class VideoPlanRequest(BaseModel):
+    srt_content: str = ""
+    num_scenes: int = Field(default=0, ge=0, le=20)
+    fps: int = Field(default=25, ge=12, le=60)
+    target_duration_ms: Optional[int] = Field(default=None, ge=1000)
+    job_id: Optional[str] = None
+    voice: Optional[str] = None
+    normalize_zwnj: bool = True
+
+
+class PhotoSearchRequest(BaseModel):
+    query: str
+    resolution: str = "720p"
+    pexels_key: str = ""
+    pixabay_key: str = ""
+    limit: int = 8
+
+
+class ThumbnailRegenRequest(BaseModel):
+    title: str = ""
+    style: Literal["split", "full_bleed", "minimal_white"] = "split"
+    bg_color: Optional[str] = None
+    text_color: Optional[str] = None
+    highlight_color: Optional[str] = None
+    brand_name: Optional[str] = None
 
 
 class ExportSrtRequest(BaseModel):
@@ -562,6 +630,7 @@ async def api_embed_audio_video(
         )
 
     embed_id = uuid.uuid4().hex[:12]
+    t0 = time.perf_counter()
     v_path = UPLOAD_DIR / f"embed_{embed_id}_v{v_ext}"
     a_path = UPLOAD_DIR / f"embed_{embed_id}_a{a_ext}"
     safe_stem = _safe_filename(v_name)
@@ -602,9 +671,11 @@ async def api_embed_audio_video(
         a_path.unlink(missing_ok=True)
 
     EMBEDDED_VIDEOS[embed_id] = (out_path, out_name)
+    elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 1)
     return {
         "embed_id": embed_id,
         "filename": out_name,
+        "elapsed_ms": elapsed_ms,
         "preview_url": f"/api/embedded/{embed_id}",
         "download_url": f"/api/embedded/{embed_id}?download=true",
         "video_duration_formatted": format_duration_precise(report["video_duration_ms"]),
@@ -1226,6 +1297,7 @@ async def create_batch_job(req: BatchSynthesizeRequest) -> dict:
         item_id = uuid.uuid4().hex[:10]
         vmeta = get_voice_meta(primary_voice)
         locale = raw_item.locale if raw_item.locale in lang_lookup else vmeta["locale"]
+        item_dur_ms = max((c.end_ms for c in cues), default=0)
         st = BatchItemState(
             item_id=item_id,
             locale=locale,
@@ -1233,6 +1305,8 @@ async def create_batch_job(req: BatchSynthesizeRequest) -> dict:
             title=_safe_filename(raw_item.title),
             voice_ids=target_voices,
             total_chunks=total_chunks,
+            cue_count=len(cues),
+            duration_ms=item_dur_ms,
         )
         prepared.append((st, cues, plans))
 
@@ -1266,8 +1340,11 @@ async def create_batch_job(req: BatchSynthesizeRequest) -> dict:
                             volume_percent=req.volume_percent,
                         )
                         st.completed_chunks += 1
+                        st.total_bytes += sz
                         if hit:
                             st.cache_hits += 1
+                        if batch.first_audio_ms is None:
+                            batch.first_audio_ms = (time.perf_counter() - batch.started_at) * 1000.0
                         batch.publish("progress", batch.snapshot())
                         return {
                             "chunk_index": ch.chunk_index,
@@ -1429,13 +1506,23 @@ async def api_translate_srt(req: TranslateSrtRequest) -> dict:
     files_map: Dict[str, tuple[Path, str]] = {}
     items_out: List[dict] = []
 
+    source_duration_ms = max((c.end_ms for c in cues), default=0)
+    total_translated_cues = 0
+    total_cache_hits = 0
+    total_output_bytes = 0
+
     for loc in targets:
         _tcues, srt_text, stats = results[loc]
         short = loc.split("-")[0]
         fname = f"{safe_stem}_{short}.srt"
         out_path = OUTPUT_DIR / f"tr_{trans_id}_{fname}"
-        out_path.write_text(srt_text, encoding="utf-8")
+        srt_bytes = srt_text.encode("utf-8")
+        out_path.write_bytes(srt_bytes)
         files_map[loc] = (out_path, fname)
+        c_hits = int(stats.get("cache_hits", 0))
+        total_translated_cues += len(_tcues)
+        total_cache_hits += c_hits
+        total_output_bytes += len(srt_bytes)
         items_out.append(
             {
                 "locale": loc,
@@ -1443,17 +1530,29 @@ async def api_translate_srt(req: TranslateSrtRequest) -> dict:
                 "native_name": valid_locales[loc]["native_name"],
                 "filename": fname,
                 "cue_count": len(_tcues),
-                "cache_hits": stats.get("cache_hits", 0),
+                "cache_hits": c_hits,
+                "size_bytes": len(srt_bytes),
                 "srt_content": srt_text,
                 "download_url": f"/api/translations/{trans_id}/srt/{loc}",
             }
         )
 
+    cache_hit_pct = (
+        round((total_cache_hits / total_translated_cues) * 100, 1)
+        if total_translated_cues > 0
+        else 0.0
+    )
     TRANSLATIONS[trans_id] = {"title": safe_stem, "files": files_map}
     return {
         "trans_id": trans_id,
         "source_locale": req.source_locale,
         "source_cues": len(cues),
+        "source_duration_ms": source_duration_ms,
+        "source_duration_formatted": format_duration_precise(source_duration_ms),
+        "total_translated_cues": total_translated_cues,
+        "total_cache_hits": total_cache_hits,
+        "cache_hit_pct": cache_hit_pct,
+        "total_output_bytes": total_output_bytes,
         "video_locked_ms": locked_video_ms,
         "video_locked_formatted": format_duration_precise(locked_video_ms) if locked_video_ms else None,
         "elapsed_ms": elapsed_ms,
@@ -1583,6 +1682,493 @@ async def download_batch_bundle(batch_id: str) -> FileResponse:
             if st.synced_srt_path and st.synced_srt_path.exists():
                 zf.write(st.synced_srt_path, arcname=f"{st.locale}/{st.title}_synced.srt")
     return FileResponse(zip_path, media_type="application/zip", filename=f"swarasrt_batch_{batch_id}.zip")
+
+
+# ---------- Free Script/SRT + Audio -> Exact-Frame Video Generator ----------
+
+@app.post("/api/video-gen/plan")
+async def api_video_gen_plan(req: VideoPlanRequest) -> dict:
+    """Build an exact-frame visual scene plan from an SRT or plain text script."""
+    cues: List[Cue] = []
+    if req.srt_content.strip():
+        cues, _ = parse_srt_summary(req.srt_content, normalize_zwnj=req.normalize_zwnj)
+        if not cues:
+            lines = [
+                clean_subtitle_text(ln, normalize_zwnj=req.normalize_zwnj)
+                for ln in req.srt_content.splitlines()
+                if ln.strip()
+            ]
+            cursor = 0
+            for idx, ln in enumerate(lines, start=1):
+                est_ms = max(2500, min(10000, len(ln) * 75))
+                cues.append(Cue(index=idx, start_ms=cursor, end_ms=cursor + est_ms, text=ln))
+                cursor += est_ms + 250
+
+    locked_ms = req.target_duration_ms
+    if not locked_ms and req.job_id and req.job_id in JOBS:
+        job = JOBS[req.job_id]
+        vid = req.voice if (req.voice and req.voice in job.output_files) else job.voice
+        ap = job.output_files.get(vid) or next(iter(job.output_files.values()), None)
+        if ap and ap.exists():
+            locked_ms = await asyncio.to_thread(get_exact_duration_ms, ap)
+
+    if not cues and not locked_ms:
+        raise HTTPException(status_code=400, detail="Provide an SRT/script or an audio duration.")
+
+    scenes, total_frames, dur_ms = build_scene_plan(
+        cues,
+        total_duration_ms=locked_ms,
+        num_scenes=req.num_scenes,
+        fps=req.fps,
+    )
+
+    # Translate non-ASCII (e.g. Telugu/Hindi) scene snippets to English keywords for spot-on imagery
+    need_en = [sc for sc in scenes if _has_non_ascii(sc.text) and len(sc.keywords.split()) < 3]
+    if need_en:
+        try:
+            mini_cues = [
+                Cue(index=sc.index, start_ms=sc.start_ms, end_ms=sc.end_ms, text=sc.text[:180])
+                for sc in need_en
+            ]
+            en_cues, _ = await translator.translate_cues(mini_cues, "auto", "en-IN", preserve_terms=[])
+            en_map = {c.index: c.text for c in en_cues}
+            for sc in need_en:
+                en_txt = en_map.get(sc.index, "")
+                if en_txt:
+                    kw = _extract_keywords(en_txt)
+                    sc.keywords = kw
+                    sc.prompt = f"clean editorial photograph, {kw}, modern lighting, sharp focus, no text, no watermark"
+        except Exception:
+            pass
+
+    return {
+        "fps": req.fps,
+        "total_frames": total_frames,
+        "total_duration_ms": dur_ms,
+        "total_duration_formatted": format_duration_precise(dur_ms),
+        "scene_count": len(scenes),
+        "google_cse_configured": google_cse_configured(),
+        "scenes": [s.to_dict() for s in scenes],
+    }
+
+
+@app.post("/api/video-gen/search-photos")
+async def api_video_gen_search_photos(req: PhotoSearchRequest) -> dict:
+    """Return selectable HD stock photo candidates for any scene/clip."""
+    q = (req.query or "").strip()
+    if not q:
+        raise HTTPException(status_code=400, detail="Enter keywords to search photos.")
+    items = await search_photo_candidates(
+        query=q,
+        resolution=req.resolution,
+        pexels_key=req.pexels_key,
+        pixabay_key=req.pixabay_key,
+        limit=max(1, min(12, req.limit)),
+    )
+    return {"query": q, "count": len(items), "candidates": items}
+
+
+@app.post("/api/video-gen/upload-scene-image")
+async def api_video_gen_upload_scene_image(file: UploadFile = File(...)) -> dict:
+    """Upload a custom image file to use inside any specific video clip."""
+    ext = Path(file.filename or "image.jpg").suffix.lower() or ".jpg"
+    if ext not in {".jpg", ".jpeg", ".png", ".webp"}:
+        raise HTTPException(status_code=400, detail="Unsupported image format. Use JPG, PNG, or WEBP.")
+    image_id = uuid.uuid4().hex[:12]
+    dest = VGEN_CACHE_DIR / f"up_{image_id}{ext}"
+    data = await file.read()
+    if len(data) < 512:
+        raise HTTPException(status_code=400, detail="Uploaded image file is empty.")
+    dest.write_bytes(data)
+    CUSTOM_SCENE_IMAGES[image_id] = dest
+    return {
+        "image_id": image_id,
+        "filename": file.filename or f"custom{ext}",
+        "preview_url": f"/api/video-gen/custom-image/{image_id}",
+    }
+
+
+@app.get("/api/video-gen/custom-image/{image_id}")
+async def api_video_gen_serve_custom_image(image_id: str) -> FileResponse:
+    p = CUSTOM_SCENE_IMAGES.get(image_id)
+    if not p or not p.exists():
+        raise HTTPException(status_code=404, detail="Custom image not found.")
+    return FileResponse(p)
+
+
+@app.post("/api/video-gen/render")
+async def api_video_gen_render(
+    scenes_json: str = Form(...),
+    srt_content: str = Form(default=""),
+    title: str = Form(default="swarasrt_video"),
+    provider: Literal["auto", "pexels", "pixabay", "wikipedia", "openverse", "google_cse", "ai", "slides"] = Form(default="auto"),
+    pexels_key: str = Form(default=""),
+    pixabay_key: str = Form(default=""),
+    resolution: Literal["720p", "1080p", "shorts", "square", "portrait"] = Form(default="720p"),
+    fps: int = Form(default=25),
+    motion: Literal["ken_burns", "static"] = Form(default="ken_burns"),
+    bg_color: str = Form(default="#ffffff"),
+    text_color: str = Form(default=""),
+    highlight_color: str = Form(default="#2563eb"),
+    highlight_style: Literal["karaoke", "phrase", "word"] = Form(default="karaoke"),
+    brand_name: str = Form(default=""),
+    brand_position: Literal["top_right", "top_left", "bottom_right", "none"] = Form(default="top_right"),
+    thumbnail_title: str = Form(default=""),
+    thumbnail_style: Literal["split", "full_bleed", "minimal_white"] = Form(default="split"),
+    burn_captions: bool = Form(default=True),
+    normalize_zwnj: bool = Form(default=True),
+    job_id: str = Form(default=""),
+    voice: str = Form(default=""),
+    audio: Optional[UploadFile] = File(default=None),
+) -> dict:
+    """Fetch/generate relevant scene images and render an exact-frame MP4 video."""
+    try:
+        raw_scenes = json.loads(scenes_json)
+        if not isinstance(raw_scenes, list) or not raw_scenes:
+            raise ValueError("Empty scenes list")
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Invalid scenes_json: {exc}")
+
+    fps = max(12, min(60, int(fps)))
+    vgen_id = uuid.uuid4().hex[:12]
+    work_dir = UPLOAD_DIR / f"vgen_{vgen_id}"
+    work_dir.mkdir(parents=True, exist_ok=True)
+    safe_stem = _safe_filename(title)
+    out_mp4 = OUTPUT_DIR / f"vgen_{vgen_id}_{safe_stem}.mp4"
+
+    # Resolve audio track: uploaded file > active SwaraSRT job audio > silent
+    audio_path: Optional[Path] = None
+    if audio and audio.filename:
+        a_ext = Path(audio.filename).suffix.lower() or ".mp3"
+        if a_ext not in ALLOWED_AUDIO_EXTS:
+            raise HTTPException(status_code=400, detail=f"Unsupported audio format '{a_ext}'.")
+        audio_path = work_dir / f"input_audio{a_ext}"
+        with open(audio_path, "wb") as af:
+            while chunk := await audio.read(2 * 1024 * 1024):
+                af.write(chunk)
+        if audio_path.stat().st_size < 128:
+            audio_path.unlink(missing_ok=True)
+            audio_path = None
+    elif job_id and job_id in JOBS:
+        job = JOBS[job_id]
+        vid = voice if (voice and voice in job.output_files) else job.voice
+        cand = job.output_files.get(vid) or next(iter(job.output_files.values()), None)
+        if cand and cand.exists():
+            audio_path = cand
+
+    # Build SceneSpec objects & lock frame counts strictly to audio duration if an audio file is present
+    scenes: List[SceneSpec] = []
+    for i, rs in enumerate(raw_scenes, start=1):
+        s_ms = int(rs.get("start_ms", 0))
+        e_ms = max(s_ms + 500, int(rs.get("end_ms", s_ms + 5000)))
+        fc = max(1, int(rs.get("frame_count", round(((e_ms - s_ms) / 1000.0) * fps))))
+        scenes.append(
+            SceneSpec(
+                index=i,
+                start_ms=s_ms,
+                end_ms=e_ms,
+                start_frame=int(rs.get("start_frame", 0)),
+                end_frame=int(rs.get("end_frame", fc)),
+                frame_count=fc,
+                text=str(rs.get("text", "")),
+                keywords=str(rs.get("keywords", "technology education")),
+                prompt=str(rs.get("prompt", "clean editorial photograph, technology, bright modern lighting, no text")),
+                headline=str(rs.get("headline", "")),
+                custom_image_id=str(rs.get("custom_image_id", "")),
+                selected_image_url=str(rs.get("selected_image_url", "")),
+                cue_count=int(rs.get("cue_count", 1)),
+            )
+        )
+
+    # Parse exact subtitle cues for real word-by-word highlight timing
+    sub_cues: List[Cue] = []
+    if srt_content.strip():
+        sub_cues, _ = parse_srt_summary(srt_content, normalize_zwnj=normalize_zwnj)
+        if not sub_cues:
+            lines = [
+                clean_subtitle_text(ln, normalize_zwnj=normalize_zwnj)
+                for ln in srt_content.splitlines()
+                if ln.strip()
+            ]
+            cursor = 0
+            for idx, ln in enumerate(lines, start=1):
+                est_ms = max(2500, min(10000, len(ln) * 75))
+                sub_cues.append(Cue(index=idx, start_ms=cursor, end_ms=cursor + est_ms, text=ln))
+                cursor += est_ms + 250
+
+    if audio_path and audio_path.exists():
+        exact_audio_ms = await asyncio.to_thread(get_exact_duration_ms, audio_path)
+        if exact_audio_ms > 500:
+            target_total_frames = max(fps, round((exact_audio_ms / 1000.0) * fps))
+            orig_total = max(1, sum(s.frame_count for s in scenes))
+            scaled = [max(1, round((s.frame_count / orig_total) * target_total_frames)) for s in scenes]
+            diff = target_total_frames - sum(scaled)
+            scaled[-1] = max(1, scaled[-1] + diff)
+            cur_f = 0
+            for sc, fc in zip(scenes, scaled):
+                sc.start_frame = cur_f
+                sc.end_frame = cur_f + fc
+                sc.frame_count = fc
+                sc.start_ms = round((sc.start_frame / fps) * 1000)
+                sc.end_ms = round((sc.end_frame / fps) * 1000)
+                cur_f += fc
+            if sub_cues:
+                cues_end = max((c.end_ms for c in sub_cues), default=0)
+                if abs(cues_end - exact_audio_ms) > 250:
+                    sub_cues = scale_cues_to_duration(sub_cues, exact_audio_ms, preserve_lead_in=True)
+
+    total_frames = sum(s.frame_count for s in scenes)
+    state_rec = {
+        "vgen_id": vgen_id,
+        "status": "queued",
+        "stage": "queued",
+        "progress_pct": 0.0,
+        "done_scenes": 0,
+        "total_scenes": len(scenes),
+        "total_frames": total_frames,
+        "fps": fps,
+        "cache_hits": 0,
+        "first_image_ms": None,
+        "out_mp4": str(out_mp4),
+        "filename": f"{safe_stem}_generated.mp4",
+        "thumb_filename": f"{safe_stem}_thumbnail.jpg",
+        "thumbnail_path": "",
+        "thumbnail_photo_path": "",
+        "thumb_meta": {
+            "bg_color": bg_color,
+            "text_color": text_color,
+            "highlight_color": highlight_color,
+            "brand_name": brand_name,
+            "width": 1280 if resolution in ("720p", "1080p", "square") else 1080,
+            "height": 720 if resolution in ("720p", "1080p", "square") else 1920,
+        },
+        "scene_images": {},
+        "report": None,
+        "error": None,
+        "subscribers": [],
+        "started_at": time.perf_counter(),
+    }
+    VGEN_JOBS[vgen_id] = state_rec
+
+    def publish(ev: str) -> None:
+        snap = {
+            k: v for k, v in state_rec.items()
+            if k not in ("subscribers", "out_mp4", "scene_images", "started_at")
+        }
+        snap["elapsed_ms"] = (
+            state_rec["report"]["elapsed_ms"]
+            if state_rec["report"]
+            else round((time.perf_counter() - state_rec["started_at"]) * 1000.0, 1)
+        )
+        msg = f"event: {ev}\ndata: {json.dumps(snap, ensure_ascii=False)}\n\n"
+        for q in list(state_rec["subscribers"]):
+            try:
+                q.put_nowait(msg)
+            except asyncio.QueueFull:
+                state_rec["subscribers"].remove(q)
+
+    async def runner() -> None:
+        state_rec["status"] = "running"
+        state_rec["stage"] = "images"
+        publish("progress")
+
+        def on_prog(p: dict) -> None:
+            state_rec["stage"] = p["stage"]
+            state_rec["done_scenes"] = p["done_scenes"]
+            state_rec["cache_hits"] = p.get("cache_hits", 0)
+            if p.get("first_image_ms"):
+                state_rec["first_image_ms"] = p["first_image_ms"]
+            n = max(1, p["total_scenes"])
+            if p["stage"] == "images":
+                state_rec["progress_pct"] = round((p["done_scenes"] / n) * 45.0, 1)
+            elif p["stage"] == "rendering":
+                state_rec["progress_pct"] = round(45.0 + (p["done_scenes"] / n) * 45.0, 1)
+            else:
+                state_rec["progress_pct"] = 95.0
+            publish("progress")
+
+        try:
+            report = await generate_video_from_scenes(
+                scenes=scenes,
+                audio_path=audio_path,
+                out_mp4=out_mp4,
+                work_dir=work_dir,
+                cache_dir=VGEN_CACHE_DIR,
+                provider=provider,
+                resolution=resolution,
+                fps=fps,
+                motion=motion,
+                bg_color=bg_color,
+                text_color=text_color,
+                highlight_color=highlight_color,
+                highlight_style=highlight_style,
+                brand_name=brand_name,
+                brand_position=brand_position,
+                thumbnail_title=thumbnail_title,
+                thumbnail_style=thumbnail_style,
+                burn_captions=burn_captions,
+                cues=sub_cues if sub_cues else None,
+                custom_uploads=CUSTOM_SCENE_IMAGES,
+                pexels_key=pexels_key,
+                pixabay_key=pixabay_key,
+                on_progress=on_prog,
+            )
+            state_rec["scene_images"] = report.pop("scene_images", {})
+            state_rec["thumbnail_path"] = report.pop("thumbnail_path", "")
+            state_rec["thumbnail_photo_path"] = report.pop("thumbnail_photo_path", "")
+            report["preview_url"] = f"/api/video-gen/{vgen_id}/video"
+            report["download_url"] = f"/api/video-gen/{vgen_id}/video?download=true"
+            report["thumbnail_url"] = f"/api/video-gen/{vgen_id}/thumbnail"
+            report["thumbnail_download_url"] = f"/api/video-gen/{vgen_id}/thumbnail?download=true"
+            report["thumb_filename"] = state_rec["thumb_filename"]
+            report["filename"] = state_rec["filename"]
+            report["scenes"] = [
+                {
+                    **sc.to_dict(),
+                    "image_url": f"/api/video-gen/{vgen_id}/scene/{sc.index}",
+                }
+                for sc in scenes
+            ]
+            state_rec["report"] = report
+            state_rec["progress_pct"] = 100.0
+            state_rec["status"] = "done"
+            state_rec["stage"] = "done"
+            publish("done")
+        except Exception as exc:
+            state_rec["error"] = str(exc)
+            state_rec["status"] = "error"
+            state_rec["stage"] = "error"
+            publish("error")
+
+    asyncio.create_task(runner())
+    return {
+        "vgen_id": vgen_id,
+        "status": "queued",
+        "total_scenes": len(scenes),
+        "total_frames": total_frames,
+        "fps": fps,
+    }
+
+
+@app.get("/api/video-gen/{vgen_id}/events")
+async def stream_video_gen_events(vgen_id: str) -> StreamingResponse:
+    rec = VGEN_JOBS.get(vgen_id)
+    if not rec:
+        raise HTTPException(status_code=404, detail="Video generation job not found.")
+    queue: asyncio.Queue = asyncio.Queue(maxsize=128)
+    rec["subscribers"].append(queue)
+
+    async def gen():
+        snap = {
+            k: v for k, v in rec.items()
+            if k not in ("subscribers", "out_mp4", "scene_images", "started_at")
+        }
+        snap["elapsed_ms"] = (
+            rec["report"]["elapsed_ms"]
+            if rec["report"]
+            else round((time.perf_counter() - rec["started_at"]) * 1000.0, 1)
+        )
+        ev0 = "done" if rec["status"] == "done" else ("error" if rec["status"] == "error" else "progress")
+        yield f"event: {ev0}\ndata: {json.dumps(snap, ensure_ascii=False)}\n\n"
+        if rec["status"] in ("done", "error"):
+            return
+        try:
+            while True:
+                try:
+                    msg = await asyncio.wait_for(queue.get(), timeout=15.0)
+                    yield msg
+                    if msg.startswith("event: done") or msg.startswith("event: error"):
+                        break
+                except asyncio.TimeoutError:
+                    yield ": ping\n\n"
+        finally:
+            if queue in rec["subscribers"]:
+                rec["subscribers"].remove(queue)
+
+    return StreamingResponse(
+        gen(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "Connection": "keep-alive", "X-Accel-Buffering": "no"},
+    )
+
+
+@app.get("/api/video-gen/{vgen_id}/video")
+async def serve_generated_video(vgen_id: str, download: bool = Query(default=False)) -> FileResponse:
+    rec = VGEN_JOBS.get(vgen_id)
+    if not rec:
+        raise HTTPException(status_code=404, detail="Generated video not found.")
+    p = Path(rec["out_mp4"])
+    if not p.exists():
+        raise HTTPException(status_code=404, detail="Generated video file missing.")
+    headers = {"Content-Disposition": f'attachment; filename="{rec["filename"]}"'} if download else {}
+    return FileResponse(p, media_type="video/mp4", filename=rec["filename"], headers=headers)
+
+
+@app.get("/api/video-gen/{vgen_id}/scene/{scene_idx}")
+async def serve_scene_image(vgen_id: str, scene_idx: int) -> FileResponse:
+    rec = VGEN_JOBS.get(vgen_id)
+    if not rec:
+        raise HTTPException(status_code=404, detail="Video generation job not found.")
+    p_str = rec["scene_images"].get(str(scene_idx))
+    if not p_str or not Path(p_str).exists():
+        raise HTTPException(status_code=404, detail="Scene image not found.")
+    return FileResponse(p_str, media_type="image/jpeg")
+
+
+@app.get("/api/video-gen/{vgen_id}/thumbnail")
+async def serve_generated_thumbnail(vgen_id: str, download: bool = Query(default=False)) -> FileResponse:
+    rec = VGEN_JOBS.get(vgen_id)
+    if not rec:
+        raise HTTPException(status_code=404, detail="Generated thumbnail not found.")
+    tp = rec.get("thumbnail_path", "")
+    if not tp or not Path(tp).exists():
+        raise HTTPException(status_code=404, detail="Thumbnail file missing.")
+    fname = rec.get("thumb_filename", "thumbnail.jpg")
+    headers = {"Content-Disposition": f'attachment; filename="{fname}"'} if download else {}
+    return FileResponse(tp, media_type="image/jpeg", filename=fname, headers=headers)
+
+
+@app.post("/api/video-gen/{vgen_id}/thumbnail")
+async def regenerate_generated_thumbnail(vgen_id: str, req: ThumbnailRegenRequest) -> dict:
+    rec = VGEN_JOBS.get(vgen_id)
+    if not rec:
+        raise HTTPException(status_code=404, detail="Video generation job not found.")
+    photo_p = rec.get("thumbnail_photo_path", "")
+    tp = rec.get("thumbnail_path", "")
+    if not photo_p or not Path(photo_p).exists() or not tp:
+        raise HTTPException(status_code=404, detail="Base photo not available for thumbnail regeneration.")
+
+    meta = rec.get("thumb_meta", {})
+    title = (req.title or (rec.get("report") or {}).get("thumbnail_title") or "Featured Video").strip()
+    bg = req.bg_color if req.bg_color is not None else meta.get("bg_color", "#ffffff")
+    txt = req.text_color if req.text_color is not None else meta.get("text_color", "")
+    hl = req.highlight_color if req.highlight_color is not None else meta.get("highlight_color", "#facc15")
+    brand = req.brand_name if req.brand_name is not None else meta.get("brand_name", "")
+    tw = int(meta.get("width", 1280))
+    th = int(meta.get("height", 720))
+
+    await asyncio.to_thread(
+        generate_video_thumbnail,
+        Path(photo_p),
+        title,
+        brand,
+        bg,
+        txt,
+        hl,
+        Path(tp),
+        req.style,
+        tw,
+        th,
+    )
+    if rec.get("report"):
+        rec["report"]["thumbnail_title"] = title
+        rec["report"]["thumbnail_style"] = req.style
+    return {
+        "thumbnail_url": f"/api/video-gen/{vgen_id}/thumbnail",
+        "thumbnail_download_url": f"/api/video-gen/{vgen_id}/thumbnail?download=true",
+        "title": title,
+        "style": req.style,
+    }
 
 
 @app.middleware("http")

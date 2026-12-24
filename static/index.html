@@ -10,7 +10,7 @@
     href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Noto+Sans+Telugu:wght@400;500;600;700&display=swap"
     rel="stylesheet"
   />
-  <link rel="stylesheet" href="/static/styles.css?v=2.3" />
+  <link rel="stylesheet" href="/static/styles.css?v=3.2" />
 </head>
 <body>
   <div class="app-shell">
@@ -265,31 +265,79 @@
           </div>
         </div>
 
-        <!-- Telemetry KPI Strip -->
-        <div class="kpi-strip">
-          <div class="kpi">
-            <span class="kpi-label">Cues</span>
-            <span class="kpi-value" id="kpiCues">0</span>
+        <!-- Telemetry KPI Strip + Live Experiment Timer -->
+        <div class="exp-telemetry-wrap">
+          <div class="exp-bar">
+            <div class="exp-bar-left">
+              <span class="dot dot-idle" id="expStatusDot"></span>
+              <span class="exp-label">EXPERIMENT:</span>
+              <strong class="exp-name" id="expName">Idle — ready to measure</strong>
+            </div>
+            <div class="exp-bar-right">
+              <span class="exp-timer-pill" id="expTimerPill" title="Live elapsed timer for the active or most recent experiment">
+                Timer: <strong id="expTimerValue">0.00s</strong>
+              </span>
+              <button class="btn-ghost btn-sm" id="expLogToggleBtn" type="button">
+                Run Log (<span id="expLogCount">0</span>)
+              </button>
+              <button class="btn-ghost btn-sm" id="expResetBtn" type="button" title="Reset KPI telemetry display">
+                Reset
+              </button>
+            </div>
           </div>
-          <div class="kpi">
-            <span class="kpi-label">SRT Duration</span>
-            <span class="kpi-value" id="kpiDuration">00:00</span>
+
+          <div class="kpi-strip" id="kpiStrip">
+            <div class="kpi">
+              <span class="kpi-label">Cues</span>
+              <span class="kpi-value" id="kpiCues">0</span>
+            </div>
+            <div class="kpi">
+              <span class="kpi-label">SRT Duration</span>
+              <span class="kpi-value" id="kpiDuration">00:00</span>
+            </div>
+            <div class="kpi">
+              <span class="kpi-label">First Audio (TTFA)</span>
+              <span class="kpi-value kpi-teal" id="kpiTtfa">—</span>
+            </div>
+            <div class="kpi">
+              <span class="kpi-label">Total Synth Time</span>
+              <span class="kpi-value" id="kpiElapsed">—</span>
+            </div>
+            <div class="kpi">
+              <span class="kpi-label">Cache Hit</span>
+              <span class="kpi-value kpi-indigo" id="kpiCacheHit">—</span>
+            </div>
+            <div class="kpi">
+              <span class="kpi-label">Output Size</span>
+              <span class="kpi-value" id="kpiSize">—</span>
+            </div>
           </div>
-          <div class="kpi">
-            <span class="kpi-label">First Audio (TTFA)</span>
-            <span class="kpi-value kpi-teal" id="kpiTtfa">—</span>
-          </div>
-          <div class="kpi">
-            <span class="kpi-label">Total Synth Time</span>
-            <span class="kpi-value" id="kpiElapsed">—</span>
-          </div>
-          <div class="kpi">
-            <span class="kpi-label">Cache Hit</span>
-            <span class="kpi-value kpi-indigo" id="kpiCacheHit">—</span>
-          </div>
-          <div class="kpi">
-            <span class="kpi-label">Output Size</span>
-            <span class="kpi-value" id="kpiSize">—</span>
+
+          <div class="exp-log-panel hidden" id="expLogPanel">
+            <div class="exp-log-head">
+              <span>Experiment Benchmark History (last 25 runs)</span>
+              <button class="btn-ghost btn-sm" id="expLogClearBtn" type="button">Clear Log</button>
+            </div>
+            <div class="exp-log-scroll">
+              <table class="exp-log-table">
+                <thead>
+                  <tr>
+                    <th>Time</th>
+                    <th>Experiment</th>
+                    <th>Cues</th>
+                    <th>SRT Duration</th>
+                    <th>First Audio (TTFA)</th>
+                    <th>Total Time</th>
+                    <th>Cache Hit</th>
+                    <th>Output Size</th>
+                    <th>Status</th>
+                  </tr>
+                </thead>
+                <tbody id="expLogBody">
+                  <tr class="exp-log-empty"><td colspan="9">No experiments recorded yet. Run any synthesis, translation, batch, or embed action to log full timing &amp; metrics.</td></tr>
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
 
@@ -436,7 +484,10 @@
               <h2>SRT Translator (1 SRT → All Indian Languages)</h2>
               <p class="embed-sub">Translate one source <code>.srt</code> into multiple Indian language <code>.srt</code> files with exact timestamps preserved, tech terms locked, and one-click send to Batch Audio Studio.</p>
             </div>
-            <span class="badge">Timestamp-Safe · Cached</span>
+            <div class="card-badges">
+              <span class="card-timer-badge mono" id="transTimerBadge">Timer: —</span>
+              <span class="badge">Timestamp-Safe · Cached</span>
+            </div>
           </div>
 
           <div class="translate-top-grid">
@@ -517,7 +568,10 @@
               <h2>Multi-Language Batch Studio</h2>
               <p class="embed-sub">Upload separate <code>.srt</code> files for multiple Indian languages and generate all audio tracks in parallel using one shared high-speed worker pool.</p>
             </div>
-            <span class="badge">Parallel · All-in-One ZIP</span>
+            <div class="card-badges">
+              <span class="card-timer-badge mono" id="batchTimerBadge">Timer: —</span>
+              <span class="badge">Parallel · All-in-One ZIP</span>
+            </div>
           </div>
 
           <div class="batch-dropzone" id="batchBulkDropzone">
@@ -563,7 +617,10 @@
               <h2>Embed Audio into Video</h2>
               <p class="embed-sub">Upload any video and any new audio file to merge them instantaneously into an MP4 (<code>-c:v copy</code>, no video quality loss).</p>
             </div>
-            <span class="badge">Video + Audio → MP4</span>
+            <div class="card-badges">
+              <span class="card-timer-badge mono" id="embedTimerBadge">Timer: —</span>
+              <span class="badge">Video + Audio → MP4</span>
+            </div>
           </div>
 
           <div class="embed-grid">
@@ -635,6 +692,239 @@
             </div>
           </div>
         </section>
+
+        <!-- Free Script/SRT + Audio -> YouTube-Quality Word-Highlight Video Generator -->
+        <section class="vgen-card" id="videoGenCard">
+          <div class="embed-header">
+            <div>
+              <h2>Script / SRT + Audio → YouTube-Style Video Generator</h2>
+              <p class="embed-sub">Rock-steady <strong>word-by-word highlighted subtitles</strong> (zero bouncing text), custom <strong>background &amp; highlight colors</strong>, custom <strong>brand name watermark</strong>, real relevant photos, zero scene numbers, and exact-frame MP4 presets for all social media.</p>
+            </div>
+            <div class="card-badges">
+              <span class="card-timer-badge mono" id="vgenTimerBadge">Timer: —</span>
+              <span class="badge">HD Photos · Ultra-Fast · Exact Frames</span>
+            </div>
+          </div>
+
+          <div class="embed-grid">
+            <div class="embed-picker">
+              <input type="file" id="vgenSrtInput" accept=".srt,.txt" hidden />
+              <div class="embed-picker-label">1. Script / SRT Source</div>
+              <div class="embed-file-row">
+                <span class="embed-file-name" id="vgenSrtName">No SRT or script selected</span>
+                <button class="btn-secondary btn-sm" id="vgenSrtChooseBtn" type="button">Choose SRT</button>
+                <button class="btn-secondary btn-sm" id="vgenPasteBtn" type="button">Paste Script</button>
+                <button class="btn-ghost btn-sm" id="vgenUseLoadedSrtBtn" type="button">Use Loaded SRT</button>
+              </div>
+            </div>
+
+            <div class="embed-picker">
+              <input type="file" id="vgenAudioInput" accept=".mp3,.wav,.m4a,.aac,.ogg,.flac,.opus,audio/*" hidden />
+              <div class="embed-picker-label">2. Audio Track (Optional — locks exact frames)</div>
+              <div class="embed-file-row">
+                <span class="embed-file-name" id="vgenAudioName">Silent / SRT timing (optional)</span>
+                <button class="btn-secondary btn-sm" id="vgenAudioChooseBtn" type="button">Choose Audio</button>
+                <button class="btn-ghost btn-sm" id="vgenUseJobAudioBtn" type="button" title="Reuse audio from the most recent synthesis job">Use Last Audio</button>
+                <button class="btn-ghost btn-sm hidden" id="vgenAudioClearBtn" type="button" title="Clear audio">✕</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="vgen-options vgen-options-7">
+            <div>
+              <label class="select-label" for="vgenProviderSelect">Image Source (Free / Google API)</label>
+              <select id="vgenProviderSelect" class="studio-select">
+                <option value="auto" selected>Auto (Pexels/Pixabay → Color Web → White)</option>
+                <option value="pexels">Pexels HD Stock (Free Key — Best Quality)</option>
+                <option value="pixabay">Pixabay HD Stock (Free Key — Best Quality)</option>
+                <option value="wikipedia">Wikipedia Color Photos (No Key)</option>
+                <option value="openverse">Openverse CC Photos (No Key)</option>
+                <option value="google_cse">Google Images API (CSE Key → Fallback)</option>
+                <option value="ai">Free AI (Pollinations → Stock)</option>
+                <option value="slides">Clean Graphic (Offline · No Photos)</option>
+              </select>
+            </div>
+            <div>
+              <label class="select-label" for="vgenResolutionSelect">Social Media Format</label>
+              <select id="vgenResolutionSelect" class="studio-select">
+                <option value="720p" selected>1280×720 (16:9 YouTube HD)</option>
+                <option value="1080p">1920×1080 (16:9 YouTube / LinkedIn)</option>
+                <option value="shorts">1080×1920 (9:16 Reels / Shorts / TikTok)</option>
+                <option value="square">1080×1080 (1:1 Instagram / LinkedIn)</option>
+                <option value="portrait">1080×1350 (4:5 Instagram Feed)</option>
+              </select>
+            </div>
+            <div>
+              <label class="select-label" for="vgenFpsSelect">Frame Rate</label>
+              <select id="vgenFpsSelect" class="studio-select">
+                <option value="24">24 fps (Cinema)</option>
+                <option value="25" selected>25 fps (Standard)</option>
+                <option value="30">30 fps (Social Smooth)</option>
+              </select>
+            </div>
+            <div>
+              <label class="select-label" for="vgenScenesSelect">Scenes</label>
+              <select id="vgenScenesSelect" class="studio-select">
+                <option value="0" selected>Auto (~1 per 18s)</option>
+                <option value="3">3 scenes</option>
+                <option value="4">4 scenes</option>
+                <option value="6">6 scenes</option>
+                <option value="8">8 scenes</option>
+                <option value="10">10 scenes</option>
+                <option value="12">12 scenes</option>
+              </select>
+            </div>
+            <div>
+              <label class="select-label" for="vgenMotionSelect">Photo Motion</label>
+              <select id="vgenMotionSelect" class="studio-select">
+                <option value="ken_burns" selected>Smooth Zoom</option>
+                <option value="static">Static (Fastest)</option>
+              </select>
+            </div>
+            <div>
+              <label class="select-label" for="vgenBrandInput">Brand Name (Watermark)</label>
+              <input type="text" id="vgenBrandInput" class="search-input vgen-brand-input" placeholder="e.g. Your Name / Channel" maxlength="40" />
+            </div>
+            <div>
+              <label class="select-label" for="vgenBrandPosSelect">Brand Position</label>
+              <select id="vgenBrandPosSelect" class="studio-select">
+                <option value="top_right" selected>Top Right</option>
+                <option value="top_left">Top Left</option>
+                <option value="bottom_right">Bottom Right</option>
+                <option value="none">Hidden</option>
+              </select>
+            </div>
+            <div>
+              <label class="select-label" for="vgenBgColorInput">Video Background Color</label>
+              <div class="color-picker-row">
+                <input type="color" id="vgenBgColorInput" class="color-input" value="#ffffff" />
+                <div class="swatch-group" id="vgenBgSwatches">
+                  <button type="button" class="swatch active" data-bg="#ffffff" data-txt="#09090b" style="background:#ffffff" title="White"></button>
+                  <button type="button" class="swatch" data-bg="#f1f5f9" data-txt="#09090b" style="background:#f1f5f9" title="Soft Gray"></button>
+                  <button type="button" class="swatch" data-bg="#09090b" data-txt="#ffffff" style="background:#09090b" title="Studio Black"></button>
+                  <button type="button" class="swatch" data-bg="#0f172a" data-txt="#ffffff" style="background:#0f172a" title="Deep Navy"></button>
+                </div>
+              </div>
+            </div>
+            <div>
+              <label class="select-label" for="vgenHighlightColorInput">Active Word Highlight</label>
+              <div class="color-picker-row">
+                <input type="color" id="vgenHighlightColorInput" class="color-input" value="#2563eb" />
+                <div class="swatch-group" id="vgenHlSwatches">
+                  <button type="button" class="swatch active" data-hl="#2563eb" style="background:#2563eb" title="Blue"></button>
+                  <button type="button" class="swatch" data-hl="#facc15" style="background:#facc15" title="YouTube Yellow"></button>
+                  <button type="button" class="swatch" data-hl="#16a34a" style="background:#16a34a" title="Green"></button>
+                  <button type="button" class="swatch" data-hl="#dc2626" style="background:#dc2626" title="Red"></button>
+                  <button type="button" class="swatch" data-hl="#7c3aed" style="background:#7c3aed" title="Purple"></button>
+                </div>
+              </div>
+            </div>
+            <div>
+              <label class="select-label" for="vgenHighlightStyleSelect">Highlight Style / Pace</label>
+              <select id="vgenHighlightStyleSelect" class="studio-select">
+                <option value="karaoke" selected>Smooth Fill (Calm · Pro)</option>
+                <option value="phrase">Phrase Pill (2–3 Words)</option>
+                <option value="word">Single Word (Balanced)</option>
+              </select>
+            </div>
+            <div>
+              <label class="select-label" for="vgenTextColorInput">Subtitle Text Color</label>
+              <div class="color-picker-row">
+                <input type="color" id="vgenTextColorInput" class="color-input" value="#09090b" />
+                <span class="color-hint mono" id="vgenTextColorHint">#09090b</span>
+              </div>
+            </div>
+          </div>
+
+          <details class="vgen-keys-details">
+            <summary>Optional: Add Free Pexels / Pixabay API Key for 4K Modern Stock Photos (Saved in Browser)</summary>
+            <div class="vgen-keys-grid">
+              <div>
+                <label class="select-label" for="vgenPexelsKeyInput">Pexels API Key (free at pexels.com/api)</label>
+                <input type="password" id="vgenPexelsKeyInput" class="search-input vgen-brand-input" placeholder="Paste free Pexels key (optional)..." autocomplete="off" />
+              </div>
+              <div>
+                <label class="select-label" for="vgenPixabayKeyInput">Pixabay API Key (free at pixabay.com/api/docs)</label>
+                <input type="password" id="vgenPixabayKeyInput" class="search-input vgen-brand-input" placeholder="Paste free Pixabay key (optional)..." autocomplete="off" />
+              </div>
+            </div>
+          </details>
+
+          <div class="vgen-actions-row">
+            <label class="toggle-row vgen-cap-toggle">
+              <input type="checkbox" id="vgenBurnCaptionsToggle" checked />
+              <span class="toggle-ui"></span>
+              <span class="toggle-label">Steady word-by-word highlighted subtitles</span>
+            </label>
+            <div class="batch-footer-right">
+              <span class="batch-ready-count mono" id="vgenStatusLabel">Select SRT/script to plan scenes</span>
+              <button class="btn-secondary btn-sm" id="vgenPlanBtn" type="button" disabled>
+                1. Build Scene Plan
+              </button>
+              <button class="btn-primary btn-sm-inline" id="vgenRenderBtn" type="button" disabled>
+                <span class="btn-spinner hidden" id="vgenSpinner"></span>
+                <span id="vgenRenderBtnText">2. Generate Images &amp; Render MP4</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="vgen-progress hidden" id="vgenProgressWrap">
+            <div class="progress-meta">
+              <span id="vgenProgressLabel">Preparing visual scenes…</span>
+              <span class="mono" id="vgenProgressPct">0%</span>
+            </div>
+            <div class="progress-track">
+              <div class="progress-fill" id="vgenProgressFill" style="width: 0%"></div>
+            </div>
+          </div>
+
+          <div class="vgen-scenes-grid hidden" id="vgenScenesGrid"></div>
+
+          <div class="embed-result hidden" id="vgenResult">
+            <div class="embed-result-top">
+              <span class="sync-pill" id="vgenFrameAuditPill">EXACT FRAMES</span>
+              <span class="mono" id="vgenResultMeta"></span>
+              <a class="btn-secondary btn-sm" id="vgenDownloadBtn" href="#" download>
+                Download Generated MP4
+              </a>
+            </div>
+            <div class="vgen-gallery hidden" id="vgenGallery"></div>
+            <div class="embed-preview-wrap">
+              <video id="vgenPreviewVideo" controls playsinline preload="metadata"></video>
+            </div>
+
+            <!-- Auto-Generated YouTube Thumbnail Panel -->
+            <div class="vgen-thumb-panel hidden" id="vgenThumbPanel">
+              <div class="vgen-thumb-head">
+                <div>
+                  <strong>Generated Thumbnail</strong>
+                  <span class="embed-sub">Auto-created from your video's best visual &amp; branding colors</span>
+                </div>
+                <a class="btn-secondary btn-sm" id="vgenThumbDownloadBtn" href="#" download>
+                  Download Thumbnail (JPG)
+                </a>
+              </div>
+              <div class="vgen-thumb-grid">
+                <div class="vgen-thumb-preview-wrap">
+                  <img id="vgenThumbImg" src="" alt="Generated video thumbnail" />
+                </div>
+                <div class="vgen-thumb-controls">
+                  <label class="select-label" for="vgenThumbTitleInput">Thumbnail Headline</label>
+                  <input type="text" id="vgenThumbTitleInput" class="search-input vgen-brand-input" placeholder="Big punchy thumbnail title..." maxlength="80" />
+                  <label class="select-label" for="vgenThumbStyleSelect">Thumbnail Layout</label>
+                  <select id="vgenThumbStyleSelect" class="studio-select">
+                    <option value="split" selected>YouTube Split (Text Left · Photo Right)</option>
+                    <option value="full_bleed">Full-Bleed Cinematic Photo</option>
+                    <option value="minimal_white">Minimal White Editorial Card</option>
+                  </select>
+                  <button class="btn-primary btn-sm-inline" id="vgenThumbRegenBtn" type="button">
+                    Regenerate Thumbnail
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
       </section>
     </main>
 
@@ -661,6 +951,6 @@
     </div>
   </div>
 
-  <script type="module" src="/static/app.js?v=2.4"></script>
+  <script type="module" src="/static/app.js?v=3.2"></script>
 </body>
 </html>

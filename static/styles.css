@@ -1909,3 +1909,564 @@ input[type="range"]::-moz-range-thumb {
 .trans-res-pill:hover {
   background: #dcfce7;
 }
+
+/* Experiment Timer Bar, Run Log & Inline Card Timer Badges */
+.exp-telemetry-wrap {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow: hidden;
+  background: var(--surface);
+}
+
+.exp-telemetry-wrap .kpi-strip {
+  border: none;
+  border-radius: 0;
+  border-top: 1px solid var(--border);
+}
+
+.exp-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 12px;
+  background: var(--bg);
+  flex-wrap: wrap;
+}
+
+.exp-bar-left,
+.exp-bar-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.dot-idle {
+  background: var(--border-strong);
+}
+
+.dot-running {
+  background: var(--blue);
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.2);
+  animation: expPulse 1s ease-in-out infinite;
+}
+
+@keyframes expPulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.45; }
+}
+
+.exp-label {
+  font-size: 0.64rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  color: var(--text-dim);
+}
+
+.exp-name {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.exp-timer-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 4px;
+  background: var(--surface-3);
+  border: 1px solid var(--border-strong);
+  font-family: "JetBrains Mono", monospace;
+  font-size: 0.74rem;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.exp-timer-pill strong {
+  color: var(--text);
+  font-weight: 700;
+}
+
+.exp-timer-pill.running {
+  background: var(--blue-soft);
+  border-color: var(--blue);
+  color: var(--blue);
+}
+
+.exp-timer-pill.running strong {
+  color: var(--blue);
+}
+
+.exp-timer-pill.done {
+  background: var(--ok-bg);
+  border-color: var(--ok-border);
+  color: var(--ok);
+}
+
+.exp-timer-pill.done strong {
+  color: var(--ok);
+}
+
+.exp-timer-pill.error {
+  background: var(--danger-bg);
+  border-color: var(--danger-border);
+  color: var(--danger);
+}
+
+.exp-timer-pill.error strong {
+  color: var(--danger);
+}
+
+.card-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.card-timer-badge {
+  font-size: 0.68rem;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 4px;
+  background: var(--bg);
+  border: 1px solid var(--border-strong);
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.card-timer-badge.running {
+  background: var(--blue-soft);
+  border-color: var(--blue);
+  color: var(--blue);
+}
+
+.card-timer-badge.done {
+  background: var(--ok-bg);
+  border-color: var(--ok-border);
+  color: var(--ok);
+}
+
+.card-timer-badge.error {
+  background: var(--danger-bg);
+  border-color: var(--danger-border);
+  color: var(--danger);
+}
+
+.exp-log-panel {
+  border-top: 1px solid var(--border);
+  background: var(--bg);
+}
+
+.exp-log-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--border);
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.exp-log-scroll {
+  overflow-x: auto;
+  max-height: 220px;
+}
+
+.exp-log-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.72rem;
+}
+
+.exp-log-table th,
+.exp-log-table td {
+  text-align: left;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+  font-family: "JetBrains Mono", monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.exp-log-table th {
+  font-family: "Inter", sans-serif;
+  font-size: 0.64rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-dim);
+  background: var(--surface);
+  font-weight: 600;
+  position: sticky;
+  top: 0;
+}
+
+.exp-log-table td:nth-child(2) {
+  font-family: "Inter", sans-serif;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.exp-log-empty td {
+  text-align: center;
+  color: var(--text-dim);
+  font-family: "Inter", sans-serif;
+  padding: 14px;
+}
+
+.exp-status-ok {
+  color: var(--ok);
+  font-weight: 700;
+}
+
+.exp-status-err {
+  color: var(--danger);
+  font-weight: 700;
+}
+
+/* Free Script/SRT + Audio -> Exact-Frame Video Generator */
+.vgen-card {
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  padding: 16px;
+}
+
+.vgen-options {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.vgen-options-7 {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+@media (max-width: 1080px) {
+  .vgen-options,
+  .vgen-options-7 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.vgen-field-label {
+  font-size: 0.62rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-dim);
+  font-weight: 600;
+  margin-top: 2px;
+}
+
+.vgen-brand-input {
+  width: 100%;
+  padding: 7px 9px;
+  font-size: 0.78rem;
+}
+
+.color-picker-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+}
+
+.color-input {
+  width: 28px;
+  height: 24px;
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  padding: 0;
+  cursor: pointer;
+  background: transparent;
+}
+
+.swatch-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.swatch {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 1.5px solid var(--border-strong);
+  padding: 0;
+  cursor: pointer;
+  transition: transform 0.1s ease, box-shadow 0.1s ease;
+}
+
+.swatch:hover {
+  transform: scale(1.12);
+}
+
+.swatch.active {
+  box-shadow: 0 0 0 2px #ffffff, 0 0 0 3.5px var(--blue);
+}
+
+.color-hint {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+
+/* Generated Thumbnail Panel */
+.vgen-thumb-panel {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.vgen-thumb-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.vgen-thumb-head strong {
+  display: block;
+  font-size: 0.86rem;
+  color: var(--text);
+}
+
+.vgen-thumb-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+
+@media (max-width: 860px) {
+  .vgen-thumb-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.vgen-thumb-preview-wrap {
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  background: var(--bg);
+}
+
+.vgen-thumb-preview-wrap img {
+  width: 100%;
+  display: block;
+  height: auto;
+}
+
+.vgen-thumb-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* Free Stock Keys Drawer & Per-Clip Photo Picker */
+.vgen-keys-details {
+  margin-top: 10px;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-sm);
+  padding: 7px 10px;
+  background: var(--bg);
+}
+
+.vgen-keys-details summary {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--blue);
+  cursor: pointer;
+}
+
+.vgen-keys-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 8px;
+}
+
+@media (max-width: 780px) {
+  .vgen-keys-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.vgen-clip-photo-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 4px;
+}
+
+.vgen-clip-chosen {
+  font-size: 0.66rem;
+  font-family: "JetBrains Mono", monospace;
+  color: var(--ok);
+  font-weight: 600;
+}
+
+.vgen-picker-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 6px;
+}
+
+@media (max-width: 680px) {
+  .vgen-picker-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.vgen-pick-item {
+  border: 2px solid var(--border);
+  border-radius: 5px;
+  overflow: hidden;
+  padding: 0;
+  background: var(--bg);
+  cursor: pointer;
+  transition: border-color 0.12s, transform 0.1s;
+}
+
+.vgen-pick-item:hover {
+  border-color: var(--blue);
+  transform: scale(1.02);
+}
+
+.vgen-pick-item.active {
+  border-color: var(--ok);
+}
+
+.vgen-pick-item img {
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  object-fit: cover;
+  display: block;
+}
+
+.vgen-pick-src {
+  font-size: 0.58rem;
+  font-family: "JetBrains Mono", monospace;
+  padding: 2px 4px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vgen-actions-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+.vgen-cap-toggle {
+  margin: 0;
+}
+
+.vgen-progress {
+  margin-top: 12px;
+}
+
+.vgen-scenes-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 12px;
+}
+
+@media (max-width: 900px) {
+  .vgen-scenes-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.vgen-scene-item {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 9px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.vgen-scene-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 0.7rem;
+  color: var(--text-muted);
+}
+
+.vgen-scene-head strong {
+  color: var(--text);
+}
+
+.vgen-scene-excerpt {
+  font-size: 0.74rem;
+  color: var(--text-muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.vgen-scene-input {
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 5px 7px;
+  font-size: 0.72rem;
+  font-family: "JetBrains Mono", monospace;
+  color: var(--text);
+  background: var(--surface);
+}
+
+.vgen-gallery {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.vgen-thumb {
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  overflow: hidden;
+  background: var(--bg);
+}
+
+.vgen-thumb img {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  display: block;
+}
+
+.vgen-thumb-cap {
+  padding: 4px 6px;
+  font-size: 0.64rem;
+  font-family: "JetBrains Mono", monospace;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

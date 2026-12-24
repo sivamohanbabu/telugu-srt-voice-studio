@@ -529,3 +529,79 @@ def test_srt_translator_unit(tmp_path: Path):
     finally:
         main_mod.translator.translate_to_many = orig_fn
 
+
+def test_exact_frame_video_generator(tmp_path: Path):
+    import asyncio
+    import json
+    import subprocess
+    from app.srt_parser import Cue
+    from app.video_generator import build_scene_plan, generate_video_from_scenes
+
+    ff = get_ffmpeg_exe()
+    if not ff:
+        return
+
+    # 1. Verify exact integer frame math: sum(frame_count) == round(dur_s * fps)
+    cues = [
+        Cue(1, 0, 2000, "Artificial intelligence helps students learn faster."),
+        Cue(2, 2000, 4000, "Doctors use smart tools to analyze scans."),
+        Cue(3, 4000, 6000, "Teachers create interactive lessons in every language."),
+    ]
+    scenes, total_frames, dur_ms = build_scene_plan(cues, total_duration_ms=6000, num_scenes=3, fps=25)
+    assert total_frames == 150
+    assert dur_ms == 6000
+    assert sum(s.frame_count for s in scenes) == 150
+    assert scenes[0].start_frame == 0 and scenes[-1].end_frame == 150
+
+    # 2. Render exact-frame MP4 offline using storyboard slides + synthetic audio
+    audio_p = tmp_path / "voice.mp3"
+    subprocess.run(
+        [
+            ff, "-y", "-hide_banner", "-loglevel", "error",
+            "-f", "lavfi", "-i", "sine=frequency=440:duration=6",
+            "-ar", "24000", "-ac", "1", "-b:a", "48k", str(audio_p),
+        ],
+        check=True,
+    )
+    out_mp4 = tmp_path / "gen.mp4"
+    rep = asyncio.run(
+        generate_video_from_scenes(
+            scenes=scenes,
+            audio_path=audio_p,
+            out_mp4=out_mp4,
+            work_dir=tmp_path / "work",
+            cache_dir=tmp_path / "cache",
+            provider="slides",
+            resolution="720p",
+            fps=25,
+            motion="ken_burns",
+            bg_color="#ffffff",
+            highlight_color="#facc15",
+            brand_name="SwaraSRT Studio",
+            brand_position="top_right",
+            burn_captions=True,
+            cues=cues,
+        )
+    )
+    assert out_mp4.exists() and rep["output_bytes"] > 5000
+    assert rep["target_frames"] == 150
+    assert abs(rep["frame_drift"]) <= 2
+    assert rep["fps"] == 25
+    assert rep["word_states"] >= 15
+    assert rep["speech_aligned"] is True
+    tp = Path(rep["thumbnail_path"])
+    assert tp.exists() and tp.stat().st_size > 5000
+
+    # 3. Verify API /api/video-gen/plan endpoint
+    client = TestClient(app)
+    srt_txt = (
+        "1\n00:00:00,000 --> 00:00:03,000\nAI transforms education.\n\n"
+        "2\n00:00:03,000 --> 00:00:06,000\nLearning in Indian languages.\n"
+    )
+    rp = client.post("/api/video-gen/plan", json={"srt_content": srt_txt, "num_scenes": 2, "fps": 25})
+    assert rp.status_code == 200
+    pdata = rp.json()
+    assert pdata["total_frames"] == 150
+    assert len(pdata["scenes"]) == 2
+
+

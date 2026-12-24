@@ -6,6 +6,12 @@ A fast, interactive MVP web studio that converts **Telugu `.srt` subtitle files*
 
 ![SwaraSRT Studio UI](docs/images/ui-screenshot.png)
 
+## Documentation & Stakeholder Sharing
+
+- **[Model Costing & Official References](docs/MODEL_COSTING_AND_REFERENCES.md)** — \$0 MVP stack vs. Azure AI Speech production pricing, Pexels/Pixabay/Openverse/Wikipedia/Google CSE limits, monthly cost estimator, and official vendor links.
+- **[Live Demo & Stakeholder Sharing Guide](docs/DEMO_GUIDE.md)** — ready-to-share announcement blurb, 5–10 min live demo script, verified benchmarks, and quick-start commands.
+- **[System Architecture & Diagrams](docs/ARCHITECTURE.md)** — end-to-end SVGs and Mermaid flowcharts.
+
 ## Why It's Much Faster & More Efficient
 
 Compared to a sequential Colab notebook loop (`await asyncio.sleep(1)` per chunk):

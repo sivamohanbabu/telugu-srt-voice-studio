@@ -33,6 +33,18 @@ const state = {
   transSelectedLocales: new Set(["te-IN", "hi-IN", "ta-IN", "kn-IN"]),
   lastTranslatedItems: [],
   pasteTarget: "studio",
+  expTimerId: null,
+  expStartedAt: 0,
+  expName: "",
+  expInlineBadge: null,
+  expLog: [],
+  vgenSrtContent: "",
+  vgenSrtName: "",
+  vgenAudioFile: null,
+  vgenUseJobAudio: false,
+  vgenScenes: [],
+  vgenEventSource: null,
+  lastVgenId: null,
 };
 
 // Elements
@@ -113,6 +125,71 @@ const el = {
   kpiElapsed: document.getElementById("kpiElapsed"),
   kpiCacheHit: document.getElementById("kpiCacheHit"),
   kpiSize: document.getElementById("kpiSize"),
+
+  expStatusDot: document.getElementById("expStatusDot"),
+  expName: document.getElementById("expName"),
+  expTimerPill: document.getElementById("expTimerPill"),
+  expTimerValue: document.getElementById("expTimerValue"),
+  expLogToggleBtn: document.getElementById("expLogToggleBtn"),
+  expLogCount: document.getElementById("expLogCount"),
+  expResetBtn: document.getElementById("expResetBtn"),
+  expLogPanel: document.getElementById("expLogPanel"),
+  expLogClearBtn: document.getElementById("expLogClearBtn"),
+  expLogBody: document.getElementById("expLogBody"),
+  transTimerBadge: document.getElementById("transTimerBadge"),
+  batchTimerBadge: document.getElementById("batchTimerBadge"),
+  embedTimerBadge: document.getElementById("embedTimerBadge"),
+
+  vgenTimerBadge: document.getElementById("vgenTimerBadge"),
+  vgenSrtInput: document.getElementById("vgenSrtInput"),
+  vgenSrtName: document.getElementById("vgenSrtName"),
+  vgenSrtChooseBtn: document.getElementById("vgenSrtChooseBtn"),
+  vgenPasteBtn: document.getElementById("vgenPasteBtn"),
+  vgenUseLoadedSrtBtn: document.getElementById("vgenUseLoadedSrtBtn"),
+  vgenAudioInput: document.getElementById("vgenAudioInput"),
+  vgenAudioName: document.getElementById("vgenAudioName"),
+  vgenAudioChooseBtn: document.getElementById("vgenAudioChooseBtn"),
+  vgenUseJobAudioBtn: document.getElementById("vgenUseJobAudioBtn"),
+  vgenAudioClearBtn: document.getElementById("vgenAudioClearBtn"),
+  vgenProviderSelect: document.getElementById("vgenProviderSelect"),
+  vgenResolutionSelect: document.getElementById("vgenResolutionSelect"),
+  vgenFpsSelect: document.getElementById("vgenFpsSelect"),
+  vgenScenesSelect: document.getElementById("vgenScenesSelect"),
+  vgenMotionSelect: document.getElementById("vgenMotionSelect"),
+  vgenBrandInput: document.getElementById("vgenBrandInput"),
+  vgenBrandPosSelect: document.getElementById("vgenBrandPosSelect"),
+  vgenBgColorInput: document.getElementById("vgenBgColorInput"),
+  vgenBgSwatches: document.getElementById("vgenBgSwatches"),
+  vgenHighlightColorInput: document.getElementById("vgenHighlightColorInput"),
+  vgenHighlightStyleSelect: document.getElementById("vgenHighlightStyleSelect"),
+  vgenHlSwatches: document.getElementById("vgenHlSwatches"),
+  vgenTextColorInput: document.getElementById("vgenTextColorInput"),
+  vgenTextColorHint: document.getElementById("vgenTextColorHint"),
+  vgenBurnCaptionsToggle: document.getElementById("vgenBurnCaptionsToggle"),
+  vgenStatusLabel: document.getElementById("vgenStatusLabel"),
+  vgenPlanBtn: document.getElementById("vgenPlanBtn"),
+  vgenRenderBtn: document.getElementById("vgenRenderBtn"),
+  vgenSpinner: document.getElementById("vgenSpinner"),
+  vgenRenderBtnText: document.getElementById("vgenRenderBtnText"),
+  vgenProgressWrap: document.getElementById("vgenProgressWrap"),
+  vgenProgressLabel: document.getElementById("vgenProgressLabel"),
+  vgenProgressPct: document.getElementById("vgenProgressPct"),
+  vgenProgressFill: document.getElementById("vgenProgressFill"),
+  vgenScenesGrid: document.getElementById("vgenScenesGrid"),
+  vgenResult: document.getElementById("vgenResult"),
+  vgenFrameAuditPill: document.getElementById("vgenFrameAuditPill"),
+  vgenResultMeta: document.getElementById("vgenResultMeta"),
+  vgenDownloadBtn: document.getElementById("vgenDownloadBtn"),
+  vgenGallery: document.getElementById("vgenGallery"),
+  vgenPreviewVideo: document.getElementById("vgenPreviewVideo"),
+  vgenThumbPanel: document.getElementById("vgenThumbPanel"),
+  vgenThumbImg: document.getElementById("vgenThumbImg"),
+  vgenThumbDownloadBtn: document.getElementById("vgenThumbDownloadBtn"),
+  vgenThumbTitleInput: document.getElementById("vgenThumbTitleInput"),
+  vgenThumbStyleSelect: document.getElementById("vgenThumbStyleSelect"),
+  vgenThumbRegenBtn: document.getElementById("vgenThumbRegenBtn"),
+  vgenPexelsKeyInput: document.getElementById("vgenPexelsKeyInput"),
+  vgenPixabayKeyInput: document.getElementById("vgenPixabayKeyInput"),
 
   jobStatusBadge: document.getElementById("jobStatusBadge"),
   playerTrackTitle: document.getElementById("playerTrackTitle"),
@@ -275,6 +352,191 @@ function msToShortTs(ms) {
   const r = s % 60;
   return `${String(m).padStart(2, "0")}:${String(r).padStart(2, "0")}`;
 }
+
+// ---------- Live Experiment Timer & Benchmark Log ----------
+
+const EXP_LOG_KEY = "swarasrt_exp_log_v1";
+
+function loadExperimentLog() {
+  try {
+    const raw = localStorage.getItem(EXP_LOG_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    state.expLog = Array.isArray(parsed) ? parsed.slice(0, 25) : [];
+  } catch {
+    state.expLog = [];
+  }
+  renderExperimentLog();
+}
+
+function saveExperimentLog() {
+  try {
+    localStorage.setItem(EXP_LOG_KEY, JSON.stringify(state.expLog.slice(0, 25)));
+  } catch {}
+}
+
+function renderExperimentLog() {
+  if (!el.expLogBody || !el.expLogCount) return;
+  el.expLogCount.textContent = String(state.expLog.length);
+  if (!state.expLog.length) {
+    el.expLogBody.innerHTML = `<tr class="exp-log-empty"><td colspan="9">No experiments recorded yet. Run any synthesis, translation, batch, or embed action to log full timing &amp; metrics.</td></tr>`;
+    return;
+  }
+  el.expLogBody.innerHTML = "";
+  for (const row of state.expLog) {
+    const tr = document.createElement("tr");
+    const statusCls = row.status === "ERROR" ? "exp-status-err" : "exp-status-ok";
+    const cells = [
+      row.time,
+      row.name,
+      row.cues,
+      row.duration,
+      row.ttfa,
+      row.elapsed,
+      row.cacheHit,
+      row.size,
+      row.status,
+    ];
+    cells.forEach((val, idx) => {
+      const td = document.createElement("td");
+      td.textContent = val;
+      if (idx === 8) td.className = statusCls;
+      tr.appendChild(td);
+    });
+    el.expLogBody.appendChild(tr);
+  }
+}
+
+function fmtLiveTimer(ms) {
+  if (!Number.isFinite(ms) || ms < 0) return "0.00s";
+  const sec = ms / 1000;
+  if (sec < 60) return `${sec.toFixed(2)}s`;
+  const m = Math.floor(sec / 60);
+  const r = sec - m * 60;
+  return `${String(m).padStart(2, "0")}:${r.toFixed(1).padStart(4, "0")}`;
+}
+
+function startExperiment(name, inlineBadge = null, seed = {}) {
+  if (state.expTimerId) {
+    clearInterval(state.expTimerId);
+    state.expTimerId = null;
+  }
+  state.expName = name;
+  state.expStartedAt = performance.now();
+  state.expInlineBadge = inlineBadge;
+
+  el.expStatusDot.className = "dot dot-running";
+  el.expName.textContent = name;
+  el.expTimerPill.className = "exp-timer-pill running";
+  el.expTimerValue.textContent = "0.00s";
+
+  if (seed.cues !== undefined) el.kpiCues.textContent = String(seed.cues);
+  if (seed.duration !== undefined) el.kpiDuration.textContent = seed.duration;
+  el.kpiTtfa.textContent = seed.ttfa ?? "—";
+  el.kpiElapsed.textContent = "0.00s";
+  el.kpiCacheHit.textContent = seed.cacheHit ?? "—";
+  el.kpiSize.textContent = seed.size ?? "—";
+
+  if (inlineBadge) {
+    inlineBadge.className = "card-timer-badge mono running";
+    inlineBadge.textContent = "Timer: 0.00s";
+  }
+
+  state.expTimerId = setInterval(() => {
+    const elapsed = performance.now() - state.expStartedAt;
+    const label = fmtLiveTimer(elapsed);
+    el.expTimerValue.textContent = label;
+    el.kpiElapsed.textContent = label;
+    if (state.expInlineBadge) {
+      state.expInlineBadge.textContent = `Timer: ${label}`;
+    }
+  }, 50);
+}
+
+function finishExperiment(status, metrics = {}) {
+  if (state.expTimerId) {
+    clearInterval(state.expTimerId);
+    state.expTimerId = null;
+  }
+  const clientElapsed = state.expStartedAt ? performance.now() - state.expStartedAt : 0;
+  const elapsedMs = metrics.elapsedMs != null ? metrics.elapsedMs : clientElapsed;
+  const elapsedLabel = fmtMs(elapsedMs);
+  const ok = status === "done";
+
+  el.expStatusDot.className = ok ? "dot dot-ok" : "dot dot-err";
+  el.expName.textContent = `${state.expName || "Experiment"} (${ok ? "Done" : "Error"})`;
+  el.expTimerPill.className = `exp-timer-pill ${ok ? "done" : "error"}`;
+  el.expTimerValue.textContent = elapsedLabel;
+
+  if (metrics.cues !== undefined) el.kpiCues.textContent = String(metrics.cues);
+  if (metrics.duration !== undefined) el.kpiDuration.textContent = metrics.duration;
+  if (metrics.ttfa !== undefined) el.kpiTtfa.textContent = metrics.ttfa;
+  el.kpiElapsed.textContent = elapsedLabel;
+  if (metrics.cacheHit !== undefined) el.kpiCacheHit.textContent = metrics.cacheHit;
+  if (metrics.size !== undefined) el.kpiSize.textContent = metrics.size;
+
+  const badge = metrics.inlineBadge || state.expInlineBadge;
+  if (badge) {
+    badge.className = `card-timer-badge mono ${ok ? "done" : "error"}`;
+    badge.textContent = `Timer: ${elapsedLabel}`;
+  }
+
+  const now = new Date();
+  const hh = String(now.getHours()).padStart(2, "0");
+  const mm = String(now.getMinutes()).padStart(2, "0");
+  const ss = String(now.getSeconds()).padStart(2, "0");
+  state.expLog.unshift({
+    time: `${hh}:${mm}:${ss}`,
+    name: state.expName || "Experiment",
+    cues: el.kpiCues.textContent,
+    duration: el.kpiDuration.textContent,
+    ttfa: el.kpiTtfa.textContent,
+    elapsed: elapsedLabel,
+    cacheHit: el.kpiCacheHit.textContent,
+    size: el.kpiSize.textContent,
+    status: ok ? "OK" : "ERROR",
+  });
+  state.expLog = state.expLog.slice(0, 25);
+  saveExperimentLog();
+  renderExperimentLog();
+}
+
+function resetExperimentTelemetry() {
+  if (state.expTimerId) {
+    clearInterval(state.expTimerId);
+    state.expTimerId = null;
+  }
+  el.expStatusDot.className = "dot dot-idle";
+  el.expName.textContent = "Idle — ready to measure";
+  el.expTimerPill.className = "exp-timer-pill";
+  el.expTimerValue.textContent = "0.00s";
+  el.kpiCues.textContent = state.cues.length ? String(state.cues.length) : "0";
+  el.kpiDuration.textContent = state.cues.length
+    ? fmtMsPrecise(Math.max(...state.cues.map((c) => c.end_ms || 0)))
+    : "00:00";
+  el.kpiTtfa.textContent = "—";
+  el.kpiElapsed.textContent = "—";
+  el.kpiCacheHit.textContent = "—";
+  el.kpiSize.textContent = "—";
+  [el.transTimerBadge, el.batchTimerBadge, el.embedTimerBadge, el.vgenTimerBadge].forEach((b) => {
+    if (!b) return;
+    b.className = "card-timer-badge mono";
+    b.textContent = "Timer: —";
+  });
+}
+
+el.expLogToggleBtn?.addEventListener("click", () => {
+  el.expLogPanel.classList.toggle("hidden");
+});
+el.expResetBtn?.addEventListener("click", () => {
+  resetExperimentTelemetry();
+  toast("Telemetry metrics reset.");
+});
+el.expLogClearBtn?.addEventListener("click", () => {
+  state.expLog = [];
+  saveExperimentLog();
+  renderExperimentLog();
+  toast("Experiment run log cleared.");
+});
 
 // ---------- Health & Cache ----------
 
@@ -753,6 +1015,18 @@ el.pasteApplyBtn.addEventListener("click", async () => {
     return;
   }
 
+  if (state.pasteTarget === "vgen") {
+    state.vgenSrtName = "pasted_script.srt";
+    state.vgenSrtContent = content;
+    const isSrt = content.includes("-->");
+    el.vgenSrtName.textContent = isSrt ? "pasted_script.srt (SRT)" : "pasted_script.srt (plain text)";
+    el.vgenSrtName.classList.add("has-file");
+    syncVgenButtons();
+    closePasteModal();
+    toast("Pasted script loaded into Video Generator!");
+    return;
+  }
+
   try {
     const res = await fetch("/api/parse-text", {
       method: "POST",
@@ -939,6 +1213,11 @@ async function streamSingleCue(cue, btn) {
   btn.classList.add("playing");
 
   const t0 = performance.now();
+  const cueDurMs = Math.max(0, (cue.end_ms || 0) - (cue.start_ms || 0));
+  startExperiment(`Cue #${cue.index} Stream`, null, {
+    cues: 1,
+    duration: fmtMsPrecise(cueDurMs),
+  });
   try {
     el.mainAudio.pause();
     const res = await fetch("/api/stream-cue", {
@@ -955,11 +1234,20 @@ async function streamSingleCue(cue, btn) {
     });
     if (!res.ok) throw new Error("Cue stream failed");
     const blob = await res.blob();
+    const ttfa = Math.round(performance.now() - t0);
     const url = URL.createObjectURL(blob);
     el.cueAudio.src = url;
     await el.cueAudio.play();
     const latency = Math.round(performance.now() - t0);
     btn.textContent = `■ ${latency}ms`;
+    finishExperiment("done", {
+      cues: 1,
+      duration: fmtMsPrecise(cueDurMs),
+      ttfa: fmtMs(ttfa),
+      elapsedMs: latency,
+      cacheHit: "stream",
+      size: fmtBytes(blob.size),
+    });
     el.cueAudio.onended = () => {
       btn.classList.remove("playing");
       btn.textContent = "▶ Stream";
@@ -967,6 +1255,7 @@ async function streamSingleCue(cue, btn) {
     };
     refreshHealth();
   } catch (err) {
+    finishExperiment("error", { cues: 1, duration: fmtMsPrecise(cueDurMs) });
     btn.classList.remove("playing");
     btn.textContent = "▶ Stream";
     toast(`Preview failed: ${err.message}`);
@@ -1009,10 +1298,12 @@ el.generateBtn.addEventListener("click", async () => {
   el.downloadMp4Btn.classList.add("hidden");
   el.syncAuditBanner.classList.add("hidden");
   el.downloadMp3Btn.classList.add("disabled-link");
-  el.kpiTtfa.textContent = "—";
-  el.kpiElapsed.textContent = "—";
-  el.kpiCacheHit.textContent = "—";
-  el.kpiSize.textContent = "—";
+  const curDurMs = Math.max(...state.cues.map((c) => c.end_ms || 0), 0);
+  const expLabel = `Audio Synth (${getLanguageName(state.locale)}${el.dualVoiceToggle.checked ? " F+M" : ""})`;
+  startExperiment(expLabel, null, {
+    cues: state.cues.length,
+    duration: fmtMsPrecise(state.videoAsset?.duration_ms || curDurMs),
+  });
 
   setGeneratingUI(true);
   setStatusBadge("running", "Running");
@@ -1067,6 +1358,7 @@ el.generateBtn.addEventListener("click", async () => {
 
     subscribeJobEvents(job.job_id);
   } catch (err) {
+    finishExperiment("error");
     setGeneratingUI(false);
     setStatusBadge("error", "Error");
     el.progressLabel.textContent = err.message;
@@ -1126,10 +1418,12 @@ function subscribeJobEvents(jobId) {
     el.progressPct.textContent = "100%";
     el.progressLabel.textContent = `Complete · ${data.total_chunks} chunks in ${fmtMs(data.elapsed_ms)}`;
 
-    if (data.first_audio_ms) el.kpiTtfa.textContent = fmtMs(data.first_audio_ms);
-    el.kpiElapsed.textContent = fmtMs(data.elapsed_ms);
-    el.kpiCacheHit.textContent = `${data.cache_hit_pct}%`;
-    el.kpiSize.textContent = fmtBytes(data.total_bytes);
+    finishExperiment("done", {
+      ttfa: data.first_audio_ms ? fmtMs(data.first_audio_ms) : "—",
+      elapsedMs: data.elapsed_ms,
+      cacheHit: `${data.cache_hit_pct}%`,
+      size: fmtBytes(data.total_bytes),
+    });
 
     // Load final audio track
     const primaryVoice = data.output_voices.includes(state.voice)
@@ -1197,6 +1491,7 @@ function subscribeJobEvents(jobId) {
   es.addEventListener("error", (evt) => {
     es.close();
     state.eventSource = null;
+    finishExperiment("error");
     setGeneratingUI(false);
     setStatusBadge("error", "Error");
     try {
@@ -1466,6 +1761,13 @@ el.embedRunBtn.addEventListener("click", async () => {
   el.embedSpinner.classList.remove("hidden");
   el.embedRunBtnText.textContent = "Embedding…";
   el.embedResult.classList.add("hidden");
+  startExperiment(`Embed Audio → MP4 (${el.embedFitModeSelect.value})`, el.embedTimerBadge, {
+    cues: "—",
+    duration: "probing…",
+    ttfa: "—",
+    cacheHit: "0% (mux)",
+    size: fmtBytes(state.embedVideoFile.size + state.embedAudioFile.size),
+  });
 
   try {
     const fd = new FormData();
@@ -1481,13 +1783,23 @@ el.embedRunBtn.addEventListener("click", async () => {
 
     const tempoInfo =
       data.tempo_used && data.tempo_used !== 1 ? ` · tempo ${data.tempo_used}×` : "";
-    el.embedResultMeta.textContent = `Video: ${data.video_duration_formatted} · Audio: ${data.audio_duration_formatted} · Output: ${data.output_duration_formatted} · ${fmtBytes(data.output_bytes)}${tempoInfo}`;
+    el.embedResultMeta.textContent = `Video: ${data.video_duration_formatted} · Audio: ${data.audio_duration_formatted} · Output: ${data.output_duration_formatted} · ${fmtBytes(data.output_bytes)} · ${fmtMs(data.elapsed_ms)}${tempoInfo}`;
     el.embedDownloadBtn.href = data.download_url;
     el.embedDownloadBtn.setAttribute("download", data.filename);
     el.embedPreviewVideo.src = `${data.preview_url}?_=${Date.now()}`;
     el.embedResult.classList.remove("hidden");
-    toast(`Embedded MP4 ready: ${data.output_duration_formatted}!`);
+    finishExperiment("done", {
+      inlineBadge: el.embedTimerBadge,
+      cues: "—",
+      duration: data.output_duration_formatted,
+      ttfa: "—",
+      elapsedMs: data.elapsed_ms,
+      cacheHit: "0% (mux)",
+      size: fmtBytes(data.output_bytes),
+    });
+    toast(`Embedded MP4 ready in ${fmtMs(data.elapsed_ms)}: ${data.output_duration_formatted}!`);
   } catch (err) {
+    finishExperiment("error", { inlineBadge: el.embedTimerBadge });
     toast(`Embed error: ${err.message}`, 4500);
   } finally {
     el.embedSpinner.classList.add("hidden");
@@ -1733,6 +2045,10 @@ el.batchRunBtn.addEventListener("click", async () => {
   el.batchSpinner.classList.remove("hidden");
   el.batchRunBtnText.textContent = "Generating Batch…";
   el.batchDownloadZipBtn.classList.add("hidden");
+  startExperiment(`Multi-Language Batch (${activeItems.length} lang${activeItems.length === 1 ? "" : "s"})`, el.batchTimerBadge, {
+    cues: "…",
+    duration: state.videoAsset?.duration_formatted || "…",
+  });
 
   try {
     const payload = {
@@ -1775,6 +2091,13 @@ el.batchRunBtn.addEventListener("click", async () => {
         pMap.set(it.locale, { ...it, batch_id: snap.batch_id });
       }
       renderBatchRows(pMap);
+      if (snap.total_cues != null) el.kpiCues.textContent = String(snap.total_cues);
+      if (snap.duration_formatted) el.kpiDuration.textContent = snap.duration_formatted;
+      if (snap.first_audio_ms != null) el.kpiTtfa.textContent = fmtMs(snap.first_audio_ms);
+      if (snap.completed_chunks > 0 && snap.cache_hit_pct != null) {
+        el.kpiCacheHit.textContent = `${snap.cache_hit_pct}%`;
+      }
+      if (snap.total_bytes > 0) el.kpiSize.textContent = fmtBytes(snap.total_bytes);
       el.batchRunBtnText.textContent =
         snap.status === "done"
           ? "Generate All Selected Languages"
@@ -1791,18 +2114,29 @@ el.batchRunBtn.addEventListener("click", async () => {
       el.batchDownloadZipBtn.href = `/api/batch-jobs/${snap.batch_id}/bundle`;
       el.batchDownloadZipBtn.classList.remove("hidden");
       applyBatchSnap(snap);
+      finishExperiment("done", {
+        inlineBadge: el.batchTimerBadge,
+        cues: snap.total_cues ?? el.kpiCues.textContent,
+        duration: snap.duration_formatted || el.kpiDuration.textContent,
+        ttfa: snap.first_audio_ms != null ? fmtMs(snap.first_audio_ms) : "—",
+        elapsedMs: snap.elapsed_ms,
+        cacheHit: `${snap.cache_hit_pct ?? 0}%`,
+        size: fmtBytes(snap.total_bytes),
+      });
       refreshHealth();
       toast(`Batch ready! ${snap.done_items}/${snap.total_items} languages in ${fmtMs(snap.elapsed_ms)}.`);
     });
     es.addEventListener("error", () => {
       es.close();
       state.batchEventSource = null;
+      finishExperiment("error", { inlineBadge: el.batchTimerBadge });
       el.batchSpinner.classList.add("hidden");
       el.batchRunBtnText.textContent = "Generate All Selected Languages";
       updateBatchSummary();
       toast("Batch stream ended with an error.");
     });
   } catch (err) {
+    finishExperiment("error", { inlineBadge: el.batchTimerBadge });
     el.batchSpinner.classList.add("hidden");
     el.batchRunBtnText.textContent = "Generate All Selected Languages";
     updateBatchSummary();
@@ -1907,6 +2241,17 @@ el.transRunBtn.addEventListener("click", async () => {
   el.transSendBatchBtn.classList.add("hidden");
   el.transResults.classList.add("hidden");
   el.transStatusLabel.textContent = `Translating into ${state.transSelectedLocales.size} language(s)…`;
+  startExperiment(
+    `SRT Translate (→ ${state.transSelectedLocales.size} lang${state.transSelectedLocales.size === 1 ? "" : "s"})`,
+    el.transTimerBadge,
+    {
+      cues: "…",
+      duration: state.videoAsset?.duration_formatted || "…",
+      ttfa: "—",
+      cacheHit: "…",
+      size: "…",
+    }
+  );
 
   try {
     const terms = el.transTermsInput.value
@@ -1947,9 +2292,22 @@ el.transRunBtn.addEventListener("click", async () => {
     const lockInfo = data.video_locked_formatted
       ? ` · video-locked ${data.video_locked_formatted}`
       : "";
-    el.transStatusLabel.textContent = `Done! ${data.items.length} SRTs translated in ${fmtMs(data.elapsed_ms)}${lockInfo}`;
+    const cueSummary = `${data.source_cues}×${data.items.length}`;
+    const cacheStr = `${data.cache_hit_pct ?? 0}%`;
+    const sizeStr = fmtBytes(data.total_output_bytes);
+    finishExperiment("done", {
+      inlineBadge: el.transTimerBadge,
+      cues: cueSummary,
+      duration: data.video_locked_formatted || data.source_duration_formatted || "—",
+      ttfa: "—",
+      elapsedMs: data.elapsed_ms,
+      cacheHit: cacheStr,
+      size: sizeStr,
+    });
+    el.transStatusLabel.textContent = `Done! ${data.items.length} SRTs (${data.total_translated_cues ?? data.source_cues * data.items.length} cues) · ${fmtMs(data.elapsed_ms)} · Cache ${cacheStr} · ${sizeStr}${lockInfo}`;
     toast(`Translated into ${data.items.length} Indian SRTs in ${fmtMs(data.elapsed_ms)}${lockInfo}!`);
   } catch (err) {
+    finishExperiment("error", { inlineBadge: el.transTimerBadge });
     el.transStatusLabel.textContent = `Error: ${err.message}`;
     toast(`Translation error: ${err.message}`, 4500);
   } finally {
@@ -1980,9 +2338,523 @@ el.transSendBatchBtn.addEventListener("click", () => {
   toast(`Loaded ${state.lastTranslatedItems.length} translated SRTs into Multi-Language Batch Studio!`);
 });
 
+// ---------- Free Script/SRT + Audio -> Exact-Frame Video Generator ----------
+
+function syncVgenButtons() {
+  const hasSrc = Boolean(state.vgenSrtContent.trim());
+  el.vgenPlanBtn.disabled = !hasSrc;
+  el.vgenRenderBtn.disabled = !hasSrc;
+  if (!hasSrc) {
+    el.vgenStatusLabel.textContent = "Select SRT/script to plan scenes";
+  } else if (state.vgenScenes.length) {
+    const tf = state.vgenScenes.reduce((acc, s) => acc + (s.frame_count || 0), 0);
+    el.vgenStatusLabel.textContent = `${state.vgenScenes.length} scenes · ${tf} exact frames ready`;
+  } else {
+    el.vgenStatusLabel.textContent = "Ready — build plan or render directly";
+  }
+}
+
+function renderVgenScenes() {
+  if (!el.vgenScenesGrid) return;
+  if (!state.vgenScenes.length) {
+    el.vgenScenesGrid.classList.add("hidden");
+    return;
+  }
+  el.vgenScenesGrid.innerHTML = "";
+  for (const sc of state.vgenScenes) {
+    const card = document.createElement("div");
+    card.className = "vgen-scene-item";
+
+    const head = document.createElement("div");
+    head.className = "vgen-scene-head";
+    head.innerHTML = `<strong>Clip ${sc.index}</strong><span class="mono">${sc.start_formatted} → ${sc.end_formatted} · ${sc.frame_count}f</span>`;
+
+    const hlLbl = document.createElement("span");
+    hlLbl.className = "vgen-field-label";
+    hlLbl.textContent = "Animated Headline (no scene # in video)";
+    const hl = document.createElement("input");
+    hl.type = "text";
+    hl.className = "vgen-scene-input";
+    hl.value = sc.headline || (sc.keywords ? sc.keywords.replace(/\b\w/g, (m) => m.toUpperCase()) : "");
+    hl.placeholder = "Headline shown & animated in video...";
+    hl.addEventListener("input", () => {
+      sc.headline = hl.value;
+    });
+
+    const txtLbl = document.createElement("span");
+    txtLbl.className = "vgen-field-label";
+    txtLbl.textContent = "Animated Script Text";
+    const ex = document.createElement("input");
+    ex.type = "text";
+    ex.className = "vgen-scene-input";
+    ex.value = sc.text || "";
+    ex.placeholder = "Moving script text...";
+    ex.addEventListener("input", () => {
+      sc.text = ex.value;
+    });
+
+    const kwLbl = document.createElement("span");
+    kwLbl.className = "vgen-field-label";
+    kwLbl.textContent = "Photo Search Keywords";
+    const kw = document.createElement("input");
+    kw.type = "text";
+    kw.className = "vgen-scene-input";
+    kw.value = sc.keywords || "";
+    kw.placeholder = "Image search keywords (English)...";
+    kw.addEventListener("input", () => {
+      sc.keywords = kw.value;
+      sc.prompt = `clean editorial photograph, ${kw.value}, bright modern lighting, sharp focus, no text, no watermark`;
+    });
+
+    card.append(head, hlLbl, hl, txtLbl, ex, kwLbl, kw);
+
+    // Per-clip interactive photo override controls (Swap from real HD search OR Upload your own!)
+    const photoRow = document.createElement("div");
+    photoRow.className = "vgen-clip-photo-row";
+
+    const swapBtn = document.createElement("button");
+    swapBtn.type = "button";
+    swapBtn.className = "btn-secondary btn-sm";
+    swapBtn.textContent = "⇄ Swap Photo";
+
+    const upInput = document.createElement("input");
+    upInput.type = "file";
+    upInput.accept = ".jpg,.jpeg,.png,.webp,image/*";
+    upInput.hidden = true;
+
+    const upBtn = document.createElement("button");
+    upBtn.type = "button";
+    upBtn.className = "btn-ghost btn-sm";
+    upBtn.textContent = "↑ Upload Photo";
+    upBtn.addEventListener("click", () => upInput.click());
+
+    const chosenTag = document.createElement("span");
+    chosenTag.className = "vgen-clip-chosen";
+    chosenTag.textContent = sc.custom_image_id
+      ? "✓ Custom uploaded"
+      : sc.selected_image_url
+      ? "✓ Photo selected"
+      : "";
+
+    const pickerGrid = document.createElement("div");
+    pickerGrid.className = "vgen-picker-grid hidden";
+
+    upInput.addEventListener("change", async (e) => {
+      const f = e.target.files?.[0];
+      if (!f) return;
+      upBtn.textContent = "Uploading…";
+      try {
+        const fd = new FormData();
+        fd.append("file", f);
+        const r = await fetch("/api/video-gen/upload-scene-image", { method: "POST", body: fd });
+        const d = await r.json();
+        if (!r.ok) throw new Error(d.detail || "Upload failed");
+        sc.custom_image_id = d.image_id;
+        sc.selected_image_url = "";
+        chosenTag.textContent = `✓ ${d.filename}`;
+        pickerGrid.classList.add("hidden");
+        toast(`Custom photo set for Clip ${sc.index}!`);
+      } catch (err) {
+        toast(`Upload error: ${err.message}`, 4000);
+      } finally {
+        upBtn.textContent = "↑ Upload Photo";
+        e.target.value = "";
+      }
+    });
+
+    swapBtn.addEventListener("click", async () => {
+      const q = (sc.keywords || sc.headline || "").trim();
+      if (!q) return toast("Enter photo search keywords first.");
+      swapBtn.disabled = true;
+      swapBtn.textContent = "Searching…";
+      try {
+        const r = await fetch("/api/video-gen/search-photos", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            query: q,
+            resolution: el.vgenResolutionSelect.value,
+            pexels_key: el.vgenPexelsKeyInput?.value?.trim() || "",
+            pixabay_key: el.vgenPixabayKeyInput?.value?.trim() || "",
+            limit: 8,
+          }),
+        });
+        const d = await r.json();
+        if (!r.ok) throw new Error(d.detail || "Search failed");
+        pickerGrid.innerHTML = "";
+        if (!d.candidates?.length) {
+          toast("No photos found — try simpler keywords or add a free Pexels key.");
+          pickerGrid.classList.add("hidden");
+        } else {
+          for (const cand of d.candidates) {
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = `vgen-pick-item${sc.selected_image_url === cand.url ? " active" : ""}`;
+            btn.title = cand.title || cand.source;
+            btn.innerHTML = `<img src="${cand.thumb_url}" alt="${cand.source}" loading="lazy" /><div class="vgen-pick-src">${cand.source}</div>`;
+            btn.addEventListener("click", () => {
+              sc.selected_image_url = cand.url;
+              sc.custom_image_id = "";
+              chosenTag.textContent = `✓ ${cand.source} selected`;
+              pickerGrid.querySelectorAll(".vgen-pick-item").forEach((b) => b.classList.toggle("active", b === btn));
+              toast(`Selected ${cand.source} photo for Clip ${sc.index}!`);
+            });
+            pickerGrid.appendChild(btn);
+          }
+          pickerGrid.classList.remove("hidden");
+        }
+      } catch (err) {
+        toast(`Photo search error: ${err.message}`, 4000);
+      } finally {
+        swapBtn.disabled = false;
+        swapBtn.textContent = "⇄ Swap Photo";
+      }
+    });
+
+    photoRow.append(upInput, swapBtn, upBtn, chosenTag);
+    card.append(photoRow, pickerGrid);
+    el.vgenScenesGrid.appendChild(card);
+  }
+  el.vgenScenesGrid.classList.remove("hidden");
+  syncVgenButtons();
+}
+
+el.vgenSrtChooseBtn?.addEventListener("click", () => el.vgenSrtInput.click());
+el.vgenSrtInput?.addEventListener("change", async (e) => {
+  const f = e.target.files?.[0];
+  if (!f) return;
+  state.vgenSrtName = f.name;
+  state.vgenSrtContent = await f.text();
+  state.vgenScenes = [];
+  el.vgenSrtName.textContent = f.name;
+  el.vgenSrtName.classList.add("has-file");
+  renderVgenScenes();
+  syncVgenButtons();
+  e.target.value = "";
+});
+
+el.vgenPasteBtn?.addEventListener("click", () => {
+  state.pasteTarget = "vgen";
+  if (el.pasteModalTitle) el.pasteModalTitle.textContent = "Paste SRT or Script for Video Generation";
+  el.pasteTextarea.value = state.vgenSrtContent || "";
+  el.pasteModal.classList.remove("hidden");
+  el.pasteTextarea.focus();
+});
+
+el.vgenUseLoadedSrtBtn?.addEventListener("click", () => {
+  if (!state.cues.length) return toast("Load an SRT file at the top first (or click Load Demo SRT).");
+  state.vgenSrtName = state.filename || "loaded_script.srt";
+  state.vgenSrtContent = serializeCuesClient(state.cues);
+  state.vgenScenes = [];
+  el.vgenSrtName.textContent = `${state.vgenSrtName} (${state.cues.length} cues)`;
+  el.vgenSrtName.classList.add("has-file");
+  renderVgenScenes();
+  syncVgenButtons();
+  toast(`Loaded ${state.cues.length} cues into Video Generator!`);
+});
+
+el.vgenAudioChooseBtn?.addEventListener("click", () => el.vgenAudioInput.click());
+el.vgenAudioInput?.addEventListener("change", (e) => {
+  const f = e.target.files?.[0];
+  if (!f) return;
+  state.vgenAudioFile = f;
+  state.vgenUseJobAudio = false;
+  el.vgenAudioName.textContent = f.name;
+  el.vgenAudioName.classList.add("has-file");
+  el.vgenAudioClearBtn.classList.remove("hidden");
+  e.target.value = "";
+});
+
+el.vgenUseJobAudioBtn?.addEventListener("click", () => {
+  if (!state.activeJobId) return toast("Generate an audio track first to reuse it.");
+  state.vgenAudioFile = null;
+  state.vgenUseJobAudio = true;
+  el.vgenAudioName.textContent = `Active job (${state.activePlaybackVoice})`;
+  el.vgenAudioName.classList.add("has-file");
+  el.vgenAudioClearBtn.classList.remove("hidden");
+  toast("Linked last generated audio track for exact frame locking!");
+});
+
+el.vgenAudioClearBtn?.addEventListener("click", () => {
+  state.vgenAudioFile = null;
+  state.vgenUseJobAudio = false;
+  el.vgenAudioName.textContent = "Silent / SRT timing (optional)";
+  el.vgenAudioName.classList.remove("has-file");
+  el.vgenAudioClearBtn.classList.add("hidden");
+});
+
+async function buildVgenPlanInternal() {
+  const payload = {
+    srt_content: state.vgenSrtContent,
+    num_scenes: Number(el.vgenScenesSelect.value),
+    fps: Number(el.vgenFpsSelect.value),
+    job_id: state.vgenUseJobAudio ? state.activeJobId : null,
+    voice: state.vgenUseJobAudio ? state.activePlaybackVoice : null,
+    normalize_zwnj: el.normalizeZwnjToggle.checked,
+  };
+  const res = await fetch("/api/video-gen/plan", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.detail || "Scene planning failed");
+  state.vgenScenes = data.scenes || [];
+  renderVgenScenes();
+  return data;
+}
+
+// Color swatch helpers for YouTube-style video generator
+el.vgenBgSwatches?.querySelectorAll(".swatch").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const bg = btn.dataset.bg;
+    const txt = btn.dataset.txt;
+    el.vgenBgColorInput.value = bg;
+    if (txt) {
+      el.vgenTextColorInput.value = txt;
+      if (el.vgenTextColorHint) el.vgenTextColorHint.textContent = txt;
+    }
+    el.vgenBgSwatches.querySelectorAll(".swatch").forEach((s) => s.classList.toggle("active", s === btn));
+  });
+});
+el.vgenHlSwatches?.querySelectorAll(".swatch").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    el.vgenHighlightColorInput.value = btn.dataset.hl;
+    el.vgenHlSwatches.querySelectorAll(".swatch").forEach((s) => s.classList.toggle("active", s === btn));
+  });
+});
+el.vgenTextColorInput?.addEventListener("input", () => {
+  if (el.vgenTextColorHint) el.vgenTextColorHint.textContent = el.vgenTextColorInput.value;
+});
+el.vgenBgColorInput?.addEventListener("input", () => {
+  el.vgenBgSwatches?.querySelectorAll(".swatch").forEach((s) => s.classList.remove("active"));
+});
+el.vgenHighlightColorInput?.addEventListener("input", () => {
+  el.vgenHlSwatches?.querySelectorAll(".swatch").forEach((s) => s.classList.remove("active"));
+});
+
+el.vgenPlanBtn?.addEventListener("click", async () => {
+  if (!state.vgenSrtContent.trim()) return;
+  el.vgenPlanBtn.disabled = true;
+  el.vgenPlanBtn.textContent = "Planning…";
+  try {
+    const data = await buildVgenPlanInternal();
+    toast(`Planned ${data.scene_count} exact-frame scenes (${data.total_frames} frames @ ${data.fps} fps)!`);
+  } catch (err) {
+    toast(`Plan error: ${err.message}`, 4500);
+  } finally {
+    el.vgenPlanBtn.textContent = "1. Build Scene Plan";
+    syncVgenButtons();
+  }
+});
+
+el.vgenRenderBtn?.addEventListener("click", async () => {
+  if (!state.vgenSrtContent.trim()) return;
+  if (state.vgenEventSource) {
+    state.vgenEventSource.close();
+    state.vgenEventSource = null;
+  }
+
+  el.vgenRenderBtn.disabled = true;
+  el.vgenPlanBtn.disabled = true;
+  el.vgenSpinner.classList.remove("hidden");
+  el.vgenRenderBtnText.textContent = "Rendering…";
+  el.vgenProgressWrap.classList.remove("hidden");
+  el.vgenProgressFill.style.width = "0%";
+  el.vgenProgressPct.textContent = "0%";
+  el.vgenProgressLabel.textContent = "Planning scenes & fetching free visuals…";
+  el.vgenResult.classList.add("hidden");
+  el.vgenThumbPanel?.classList.add("hidden");
+
+  startExperiment(
+    `Video Gen (${el.vgenProviderSelect.value} · ${el.vgenResolutionSelect.value} @ ${el.vgenFpsSelect.value}fps)`,
+    el.vgenTimerBadge,
+    { cues: "…", duration: "…", ttfa: "—", cacheHit: "…", size: "…" }
+  );
+
+  try {
+    if (!state.vgenScenes.length) {
+      await buildVgenPlanInternal();
+    }
+    const fd = new FormData();
+    fd.append("scenes_json", JSON.stringify(state.vgenScenes));
+    fd.append("srt_content", state.vgenSrtContent || "");
+    fd.append("title", state.vgenSrtName || "swarasrt_video");
+    fd.append("provider", el.vgenProviderSelect.value);
+    fd.append("pexels_key", el.vgenPexelsKeyInput?.value?.trim() || "");
+    fd.append("pixabay_key", el.vgenPixabayKeyInput?.value?.trim() || "");
+    fd.append("resolution", el.vgenResolutionSelect.value);
+    fd.append("fps", el.vgenFpsSelect.value);
+    fd.append("motion", el.vgenMotionSelect.value);
+    fd.append("bg_color", el.vgenBgColorInput?.value || "#ffffff");
+    fd.append("text_color", el.vgenTextColorInput?.value || "");
+    fd.append("highlight_color", el.vgenHighlightColorInput?.value || "#2563eb");
+    fd.append("highlight_style", el.vgenHighlightStyleSelect?.value || "karaoke");
+    fd.append("brand_name", el.vgenBrandInput?.value?.trim() || "");
+    fd.append("brand_position", el.vgenBrandPosSelect?.value || "top_right");
+    fd.append("burn_captions", el.vgenBurnCaptionsToggle.checked ? "true" : "false");
+    fd.append("normalize_zwnj", el.normalizeZwnjToggle.checked ? "true" : "false");
+    if (state.vgenAudioFile) {
+      fd.append("audio", state.vgenAudioFile);
+    } else if (state.vgenUseJobAudio && state.activeJobId) {
+      fd.append("job_id", state.activeJobId);
+      fd.append("voice", state.activePlaybackVoice || "");
+    }
+
+    const res = await fetch("/api/video-gen/render", { method: "POST", body: fd });
+    const started = await res.json();
+    if (!res.ok) throw new Error(started.detail || "Video render failed to start");
+
+    state.lastVgenId = started.vgen_id;
+    el.kpiCues.textContent = `${started.total_scenes} sc / ${started.total_frames}f`;
+    const es = new EventSource(`/api/video-gen/${started.vgen_id}/events`);
+    state.vgenEventSource = es;
+
+    es.addEventListener("progress", (evt) => {
+      const snap = JSON.parse(evt.data);
+      el.vgenProgressFill.style.width = `${snap.progress_pct || 0}%`;
+      el.vgenProgressPct.textContent = `${snap.progress_pct || 0}%`;
+      const stageMap = {
+        images: `Fetching/generating scene images (${snap.done_scenes}/${snap.total_scenes})…`,
+        rendering: `Encoding exact-frame clips (${snap.done_scenes}/${snap.total_scenes})…`,
+        muxing: "Concatenating clips & locking exact audio sync…",
+      };
+      el.vgenProgressLabel.textContent = stageMap[snap.stage] || "Working…";
+      if (snap.first_image_ms) el.kpiTtfa.textContent = fmtMs(snap.first_image_ms);
+      if (snap.total_scenes && snap.done_scenes > 0) {
+        el.kpiCacheHit.textContent = `${Math.round((snap.cache_hits / snap.done_scenes) * 100)}%`;
+      }
+    });
+
+    es.addEventListener("done", (evt) => {
+      const snap = JSON.parse(evt.data);
+      es.close();
+      state.vgenEventSource = null;
+      const rep = snap.report;
+      el.vgenProgressFill.style.width = "100%";
+      el.vgenProgressPct.textContent = "100%";
+      el.vgenProgressLabel.textContent = `Done · ${rep.actual_frames} frames @ ${rep.fps} fps in ${fmtMs(rep.elapsed_ms)}`;
+
+      const drift = rep.frame_drift || 0;
+      el.vgenFrameAuditPill.textContent =
+        Math.abs(drift) <= 1 ? `EXACT FRAMES · ${rep.actual_frames}/${rep.target_frames}` : `FRAMES · ${rep.actual_frames}/${rep.target_frames}`;
+      const provStr = Object.entries(rep.providers_summary || {})
+        .map(([k, v]) => `${k}:${v}`)
+        .join(" ");
+      const syncTag = rep.speech_aligned ? " · audio-locked" : " · cue-locked";
+      el.vgenResultMeta.textContent = `${rep.width}×${rep.height} @ ${rep.fps}fps · ${rep.output_duration_formatted} · Δ ${drift >= 0 ? "+" : ""}${drift}f · ${rep.word_states || 0} words${syncTag} · ${fmtBytes(rep.output_bytes)} · ${fmtMs(rep.elapsed_ms)} [${provStr}]`;
+      el.vgenDownloadBtn.href = rep.download_url;
+      el.vgenDownloadBtn.setAttribute("download", rep.filename);
+      el.vgenPreviewVideo.src = `${rep.preview_url}?_=${Date.now()}`;
+
+      if (rep.thumbnail_url && el.vgenThumbPanel) {
+        el.vgenThumbImg.src = `${rep.thumbnail_url}?_=${Date.now()}`;
+        el.vgenThumbDownloadBtn.href = rep.thumbnail_download_url;
+        el.vgenThumbDownloadBtn.setAttribute("download", rep.thumb_filename || "thumbnail.jpg");
+        el.vgenThumbTitleInput.value = rep.thumbnail_title || "";
+        el.vgenThumbStyleSelect.value = rep.thumbnail_style || "split";
+        el.vgenThumbPanel.classList.remove("hidden");
+      }
+
+      el.vgenGallery.innerHTML = "";
+      for (const sc of rep.scenes || []) {
+        const th = document.createElement("div");
+        th.className = "vgen-thumb";
+        th.innerHTML = `<img src="${sc.image_url}" alt="Scene ${sc.index}" /><div class="vgen-thumb-cap">S${sc.index} · ${sc.frame_count}f · ${sc.provider_used || "img"}</div>`;
+        el.vgenGallery.appendChild(th);
+      }
+      el.vgenGallery.classList.remove("hidden");
+      el.vgenResult.classList.remove("hidden");
+
+      finishExperiment("done", {
+        inlineBadge: el.vgenTimerBadge,
+        cues: `${rep.scenes.length} sc (${rep.actual_frames}f)`,
+        duration: rep.output_duration_formatted,
+        ttfa: fmtMs(rep.first_image_ms),
+        elapsedMs: rep.elapsed_ms,
+        cacheHit: `${rep.cache_hit_pct}%`,
+        size: fmtBytes(rep.output_bytes),
+      });
+      el.vgenSpinner.classList.add("hidden");
+      el.vgenRenderBtnText.textContent = "2. Generate Images & Render MP4";
+      syncVgenButtons();
+      toast(`Generated ${rep.output_duration_formatted} MP4 (${rep.actual_frames} exact frames) in ${fmtMs(rep.elapsed_ms)}!`);
+    });
+
+    es.addEventListener("error", (evt) => {
+      es.close();
+      state.vgenEventSource = null;
+      finishExperiment("error", { inlineBadge: el.vgenTimerBadge });
+      let msg = "Video generation failed.";
+      try {
+        msg = JSON.parse(evt.data)?.error || msg;
+      } catch {}
+      el.vgenProgressLabel.textContent = `Error: ${msg}`;
+      el.vgenSpinner.classList.add("hidden");
+      el.vgenRenderBtnText.textContent = "2. Generate Images & Render MP4";
+      syncVgenButtons();
+      toast(`Video gen error: ${msg}`, 5000);
+    });
+  } catch (err) {
+    finishExperiment("error", { inlineBadge: el.vgenTimerBadge });
+    el.vgenProgressLabel.textContent = `Error: ${err.message}`;
+    el.vgenSpinner.classList.add("hidden");
+    el.vgenRenderBtnText.textContent = "2. Generate Images & Render MP4";
+    syncVgenButtons();
+    toast(`Video gen error: ${err.message}`, 5000);
+  }
+});
+
+el.vgenThumbRegenBtn?.addEventListener("click", async () => {
+  if (!state.lastVgenId) return toast("Generate a video first.");
+  el.vgenThumbRegenBtn.disabled = true;
+  el.vgenThumbRegenBtn.textContent = "Updating…";
+  try {
+    const res = await fetch(`/api/video-gen/${state.lastVgenId}/thumbnail`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        title: el.vgenThumbTitleInput.value.trim(),
+        style: el.vgenThumbStyleSelect.value,
+        bg_color: el.vgenBgColorInput?.value || "#ffffff",
+        text_color: el.vgenTextColorInput?.value || "",
+        highlight_color: el.vgenHighlightColorInput?.value || "#facc15",
+        brand_name: el.vgenBrandInput?.value?.trim() || "",
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "Thumbnail update failed");
+    el.vgenThumbImg.src = `${data.thumbnail_url}?_=${Date.now()}`;
+    toast("Thumbnail updated!");
+  } catch (err) {
+    toast(`Thumbnail error: ${err.message}`, 4000);
+  } finally {
+    el.vgenThumbRegenBtn.disabled = false;
+    el.vgenThumbRegenBtn.textContent = "Regenerate Thumbnail";
+  }
+});
+
+// Persist optional free stock photo keys locally in browser
+try {
+  if (el.vgenPexelsKeyInput) {
+    el.vgenPexelsKeyInput.value = localStorage.getItem("swarasrt_pexels_key") || "";
+    el.vgenPexelsKeyInput.addEventListener("input", () => {
+      localStorage.setItem("swarasrt_pexels_key", el.vgenPexelsKeyInput.value.trim());
+    });
+  }
+  if (el.vgenPixabayKeyInput) {
+    el.vgenPixabayKeyInput.value = localStorage.getItem("swarasrt_pixabay_key") || "";
+    el.vgenPixabayKeyInput.addEventListener("input", () => {
+      localStorage.setItem("swarasrt_pixabay_key", el.vgenPixabayKeyInput.value.trim());
+    });
+  }
+} catch {}
+
 // Init
+loadExperimentLog();
 syncSliderLabels();
 syncEmbedState();
+syncVgenButtons();
 loadVoiceCatalog();
 refreshHealth();
 drawWaveform();

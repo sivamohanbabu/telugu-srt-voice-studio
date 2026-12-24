@@ -308,47 +308,98 @@ def _fit_continuous_duration_sync(
     min_tempo: float = 0.85,
     sample_rate: int = 24000,
 ) -> Tuple[Path, dict]:
-    """Adjust a continuous narration MP3 to match exact target_duration_ms (atempo + pad/trim)."""
+    """Adjust a continuous narration MP3 to match exact target_duration_ms without truncating speech.
+
+    If raw narration is significantly longer than target_duration_ms (e.g. slower voices such as
+    gu-IN-DhwaniNeural that insert long pauses), first trim excessive dead silence (>350ms below -40dB)
+    so the voice speed stays natural, then apply exact-fit atempo (raising the ceiling up to 1.85x
+    rather than chopping off the end of the script mid-sentence!).
+    """
     actual_ms = _ffprobe_duration_ms(ffmpeg_exe, input_mp3) or estimate_mp3_duration_ms(input_mp3)
     target_sec = max(0.2, target_duration_ms / 1000.0)
     tempo = 1.0
-    filters: List[str] = []
-
-    if actual_ms > 0 and target_duration_ms > 0:
-        raw_ratio = actual_ms / target_duration_ms
-        if raw_ratio > 1.015:
-            tempo = min(max_tempo, raw_ratio)
-            filters.append(build_atempo_filter(tempo))
-        elif raw_ratio < 0.985 and raw_ratio >= min_tempo:
-            tempo = max(min_tempo, raw_ratio)
-            filters.append(build_atempo_filter(tempo))
-
-    filters.append(f"apad=whole_dur={target_sec:.4f}")
-    filters.append(f"atrim=0:{target_sec:.4f}")
+    silence_trimmed_ms = 0
+    work_input = input_mp3
+    trimmed_tmp: Optional[Path] = None
+    cues_overflow = 0
 
     output_mp3.parent.mkdir(parents=True, exist_ok=True)
-    subprocess.run(
-        [
-            ffmpeg_exe,
-            "-y",
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-i",
-            str(input_mp3),
-            "-filter:a",
-            ",".join(filters),
-            "-codec:a",
-            "libmp3lame",
-            "-b:a",
-            "64k",
-            "-ar",
-            str(sample_rate),
-            str(output_mp3),
-        ],
-        check=True,
-        timeout=180,
-    )
+    try:
+        effective_ms = actual_ms
+        # Step 1: Remove excessive artificial dead pauses FIRST when raw audio overflows target
+        if actual_ms > 0 and target_duration_ms > 0 and (actual_ms / target_duration_ms) > 1.08:
+            trimmed_tmp = output_mp3.with_name(f"{output_mp3.stem}_nosil.mp3")
+            subprocess.run(
+                [
+                    ffmpeg_exe,
+                    "-y",
+                    "-hide_banner",
+                    "-loglevel",
+                    "error",
+                    "-i",
+                    str(input_mp3),
+                    "-filter:a",
+                    "silenceremove=stop_periods=-1:stop_duration=0.35:stop_threshold=-40dB",
+                    "-codec:a",
+                    "libmp3lame",
+                    "-b:a",
+                    "96k",
+                    "-ar",
+                    str(sample_rate),
+                    str(trimmed_tmp),
+                ],
+                check=True,
+                timeout=180,
+            )
+            trimmed_ms = _ffprobe_duration_ms(ffmpeg_exe, trimmed_tmp) or actual_ms
+            if trimmed_ms > max(500, int(target_duration_ms * 0.45)) and trimmed_ms < actual_ms:
+                silence_trimmed_ms = max(0, actual_ms - trimmed_ms)
+                effective_ms = trimmed_ms
+                work_input = trimmed_tmp
+
+        filters: List[str] = []
+        if effective_ms > 0 and target_duration_ms > 0:
+            raw_ratio = effective_ms / target_duration_ms
+            if raw_ratio > 1.015:
+                # Never silently chop off the end of a script! Allow up to 1.85x after dead-air removal.
+                safety_cap = max(max_tempo, 1.85)
+                tempo = min(safety_cap, raw_ratio)
+                if raw_ratio > safety_cap + 0.01:
+                    cues_overflow = 1
+                filters.append(build_atempo_filter(tempo))
+            elif raw_ratio < 0.985 and raw_ratio >= min_tempo:
+                tempo = max(min_tempo, raw_ratio)
+                filters.append(build_atempo_filter(tempo))
+
+        filters.append(f"apad=whole_dur={target_sec:.4f}")
+        filters.append(f"atrim=0:{target_sec:.4f}")
+
+        subprocess.run(
+            [
+                ffmpeg_exe,
+                "-y",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-i",
+                str(work_input),
+                "-filter:a",
+                ",".join(filters),
+                "-codec:a",
+                "libmp3lame",
+                "-b:a",
+                "64k",
+                "-ar",
+                str(sample_rate),
+                str(output_mp3),
+            ],
+            check=True,
+            timeout=180,
+        )
+    finally:
+        if trimmed_tmp is not None:
+            trimmed_tmp.unlink(missing_ok=True)
+
     out_ms = _ffprobe_duration_ms(ffmpeg_exe, output_mp3) or target_duration_ms
     return output_mp3, {
         "target_duration_ms": target_duration_ms,
@@ -358,9 +409,9 @@ def _fit_continuous_duration_sync(
         "global_tempo": round(tempo, 3),
         "max_tempo_used": round(tempo, 3),
         "avg_tempo_used": round(tempo, 3),
-        "silence_trimmed_ms": 0,
+        "silence_trimmed_ms": silence_trimmed_ms,
         "cues_fitted": 0,
-        "cues_overflow": 0,
+        "cues_overflow": cues_overflow,
         "synced_cues": [],
     }
 
