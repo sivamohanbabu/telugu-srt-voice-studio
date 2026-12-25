@@ -7,6 +7,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
+RUN apt-get update && apt-get install -y --no-install-recommends fonts-dejavu-core && rm -rf /var/lib/apt/lists/*
+
 COPY requirements.txt .
 RUN pip install --upgrade pip && pip install -r requirements.txt
 
@@ -14,7 +16,7 @@ COPY app ./app
 COPY static ./static
 COPY samples ./samples
 
-RUN mkdir -p /app/.cache/tts /app/.cache/videos /app/outputs && \
+RUN mkdir -p /app/.cache/tts /app/.cache/translations /app/.cache/video_scenes /app/.cache/videos /app/outputs && \
     chmod -R 777 /app/.cache /app/outputs
 
 EXPOSE 8000 7860
